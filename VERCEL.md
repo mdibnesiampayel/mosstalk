@@ -54,7 +54,8 @@ Then in Vercel:
 5. Expand **Environment Variables** and add (Production):
    - `BRAND` = `MossTalk`
    - `SECURE` = `yes`
-   - `ADMIN_BOOTSTRAP_USERNAME` = username for the initial Super Admin (created once, only if none exists; default: `superadmin`)
+   - `ADMIN_SETUP_SECRET` = a long random one-time secret enabling first-run setup at `/admin` (set privately, never commit; permanently invalidated after setup)
+- `ADMIN_BOOTSTRAP_USERNAME` = username for the initial Super Admin (created once, only if none exists; default: `superadmin`)
    - `ADMIN_BOOTSTRAP_PASSWORD` = a temporary password for that Super Admin, set privately here and never committed to GitHub (hashed with Argon2id; must be changed on first login). If you use the simple default `superadmin`, sign in and change it immediately after deploying
    - Do **not** set `PORT` (Vercel provides it) and leave `TRUST_REGION=no`.
 6. Click **Deploy** and wait 1–2 minutes.
@@ -74,7 +75,7 @@ Then in Vercel:
 - **Blank page:** Output Directory is probably not `public`, or `vercel.json` was not committed. Fix the setting/file and redeploy (Deployments → ⋯ → Redeploy, untick "Use existing Build Cache").
 - **Stuck on "Finding a stranger…":** a second real person is required; also try two fresh incognito profiles at the same time (cross-instance limitation).
 - **Disconnect after about 5 minutes:** expected on the 300-second function limit; the client reconnects, otherwise press **New chat**.
-- **Cannot sign in to `/admin`:** set `ADMIN_BOOTSTRAP_USERNAME`/`ADMIN_BOOTSTRAP_PASSWORD` before the first deploy (used only to create the initial Super Admin), redeploy after env changes, and check for account lockout after 5 failed attempts (15 minutes). Admin accounts/sessions are in-memory on Vercel — changing a password lasts until the instance recycles; use persistent storage for production.
+- **Cannot sign in to `/admin`:** on a fresh deployment set `ADMIN_SETUP_SECRET` (long random, private) before first deploy, visit `/admin`, enter the default username `superadmin`, then create your credentials; redeploy after env changes and check for lockout after 5 failed attempts (15 minutes). Admin accounts/sessions are in-memory on Vercel — changing a password lasts until the instance recycles; use persistent storage for production.
 - **Old code still live:** push a new commit, or use Redeploy without build cache.
 
 - **`ENOENT: no such file or directory, open 'migration.sql'` on every request:** the deployed `server.js` is the old pre-Vercel version (or an old deployment is still serving). The old code unconditionally read `migration.sql` with a working-directory-relative path at startup; inside a Vercel function (`/var/task`) that file/cwd does not exist, so the process died before answering anything. Fix: deploy the current ZIP — `server.js` now skips SQLite on Vercel, resolves `migration.sql`/`public` via `__dirname`, and falls back to in-memory reports instead of crashing. Verify on GitHub that `server.js` contains `memDB`, and redeploy without build cache.

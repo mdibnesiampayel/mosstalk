@@ -43,7 +43,7 @@ function insertAdmin(a) {
   if (memDB) { admMem.admins.push({ ...a }); return; }
   db(`insert into admins(id,username,passwordHash,role,active,mustChangePassword,createdAt,createdBy,lastLoginAt,failedLogins,lockedUntil) values(${sqlVal(a.id)},${sqlVal(a.username)},${sqlVal(a.passwordHash)},${sqlVal(a.role)},${sqlVal(a.active)},${sqlVal(a.mustChangePassword)},${sqlVal(a.createdAt)},${sqlVal(a.createdBy)},${sqlVal(a.lastLoginAt)},${sqlVal(a.failedLogins)},${sqlVal(a.lockedUntil)})`);
 }
-const ADM_UPDATABLE = ['passwordHash', 'active', 'mustChangePassword', 'lastLoginAt', 'failedLogins', 'lockedUntil'];
+const ADM_UPDATABLE = ['username', 'passwordHash', 'active', 'mustChangePassword', 'lastLoginAt', 'failedLogins', 'lockedUntil'];
 function updateAdmin(id, patch) {
   if (memDB) { const a = admMem.admins.find(x => x.id === id); if (a) Object.assign(a, patch); return; }
   const parts = ADM_UPDATABLE.filter(k => k in patch).map(k => `${k}=${sqlVal(patch[k])}`);
@@ -149,6 +149,7 @@ async function bootstrapAdmin() {
   try {
     const admins = admAllAdmins();
     if (admins.some(a => a.role === 'SUPER_ADMIN')) return;
+    if (process.env.ADMIN_SETUP_SECRET) { if (process.env.ADMIN_SETUP_SECRET.length < 16) console.warn('ADMIN_SETUP_SECRET is shorter than 16 characters; use a long random secret.'); console.log('First-run setup pending: complete setup at /admin (env bootstrap skipped).'); return; }
     const u = (process.env.ADMIN_BOOTSTRAP_USERNAME || '').trim(), p = process.env.ADMIN_BOOTSTRAP_PASSWORD || '';
     if (!u || !p) { console.log('Admin bootstrap skipped: ADMIN_BOOTSTRAP_USERNAME / ADMIN_BOOTSTRAP_PASSWORD not set. No admin accounts exist.'); return; }
     if (!validateUsername(u)) { console.error('Admin bootstrap skipped: ADMIN_BOOTSTRAP_USERNAME is invalid.'); return; }
@@ -228,6 +229,48 @@ function liveCounts() {
 app.use('/api/admin', (req, res, next) => admOriginOk(req) ? next() : res.status(403).json({ error: 'bad_origin', message: 'Request origin not allowed.' }));
 app.use('/api/admin', require('express').json({ limit: '2kb' }));
 
+
+/* ---- first-run setup (username-only step, then credentials; gated by one-time ADMIN_SETUP_SECRET) ---- */
+const setupAttempts = new Map();
+function setupLocked(ip) { const e = setupAttempts.get(ip); return !!(e && e.count >= 10 && now() - e.windowStart < 900000); }
+function recordSetupFail(ip) { const t = now(), e = setupAttempts.get(ip); if (!e || t - e.windowStart > 900000) setupAttempts.set(ip, { count: 1, windowStart: t }); else e.count++; }
+function defaultAdminUsername() { return (process.env.ADMIN_DEFAULT_USERNAME || 'superadmin').trim(); }
+function adminInitialized() { return admAllAdmins().some(a => a.role === 'SUPER_ADMIN') || getSetting('setup_initialized') === '1'; }
+function setupSecretOk(given) { const exp = process.env.ADMIN_SETUP_SECRET || ''; if (!exp || !given) return false; return admTimingSafeEqual(Buffer.from(sha256hex(given)), Buffer.from(sha256hex(exp))); }
+function setupUnavailable(res) { return res.status(503).json({ error: 'setup_not_configured', message: 'First-run setup is not enabled on this deployment. Set ADMIN_SETUP_SECRET in the server environment.' }); }
+function setupDone(res) { return res.status(409).json({ error: 'setup_already_completed', message: 'Administrator setup is already complete. Please sign in.' }); }
+app.get('/api/admin/setup/status', async (req, res) => { await admReady; const needs = !adminInitialized(); res.json({ needsSetup: needs, setupAvailable: needs && !!process.env.ADMIN_SETUP_SECRET }); });
+app.post('/api/admin/setup/check', async (req, res) => {
+  await admReady; const ip = reqIp(req);
+  if (adminInitialized()) return setupDone(res);
+  if (!process.env.ADMIN_SETUP_SECRET) return setupUnavailable(res);
+  if (setupLocked(ip)) return res.status(429).json({ error: 'rate_limited', message: 'Too many setup attempts. Please try again later.' });
+  const u = String(req.body?.username || '').trim();
+  if (u !== defaultAdminUsername()) { recordSetupFail(ip); admAudit(null, 'setup_username_failed', null, u.slice(0, 64) || null, ip, ''); return res.status(403).json({ error: 'invalid_default_username', message: 'That is not the default username for this deployment.' }); }
+  res.json({ ok: true });
+});
+app.post('/api/admin/setup', async (req, res) => {
+  await admReady; const ip = reqIp(req);
+  if (adminInitialized()) return setupDone(res);
+  if (!process.env.ADMIN_SETUP_SECRET) return setupUnavailable(res);
+  if (setupLocked(ip)) return res.status(429).json({ error: 'rate_limited', message: 'Too many setup attempts. Please try again later.' });
+  const du = String(req.body?.defaultUsername || '').trim(), secret = String(req.body?.setupSecret || '');
+  if (du !== defaultAdminUsername()) { recordSetupFail(ip); admAudit(null, 'setup_failed', null, du.slice(0, 64) || null, ip, 'invalid_default_username'); return res.status(403).json({ error: 'invalid_default_username', message: 'That is not the default username for this deployment.' }); }
+  if (!setupSecretOk(secret)) { recordSetupFail(ip); admAudit(null, 'setup_failed', null, du.slice(0, 64), ip, 'invalid_setup_secret'); return res.status(401).json({ error: 'invalid_setup_secret', message: 'Bootstrap authorization secret is incorrect.' }); }
+  const newUsername = String(req.body?.newUsername || '').trim(), newPassword = String(req.body?.newPassword || '').slice(0, 256);
+  if (!validateUsername(newUsername)) return res.status(400).json({ error: 'invalid_username', message: 'Username must be 3–32 characters: letters, numbers, . _ -' });
+  if (getAdminByUsername(newUsername)) return res.status(409).json({ error: 'username_taken', message: 'That username is already in use.' });
+  const perr = passwordError(newPassword, newUsername); if (perr) return res.status(400).json({ error: 'weak_password', message: perr });
+  const rec = { id: uuid(), username: newUsername, passwordHash: await hashPassword(newPassword), role: 'SUPER_ADMIN', active: 1, mustChangePassword: 0, createdAt: now(), createdBy: null, lastLoginAt: now(), failedLogins: 0, lockedUntil: 0 };
+  insertAdmin(rec);
+  setSetting('setup_initialized', '1'); // permanently invalidates first-run setup + bootstrap authorization
+  const token = newAdmToken(), csrf = newAdmToken();
+  createAdminSession({ tokenHash: sha256hex(token), adminId: rec.id, csrfHash: sha256hex(csrf), expiresAt: now() + 8 * 3600 * 1000, createdAt: now(), ip, userAgent: String(req.headers['user-agent'] || '').slice(0, 160) });
+  setAdminCookies(req, res, token, csrf);
+  admAudit(rec, 'setup_completed', rec.id, newUsername, ip, 'Initial Super Admin created via first-run setup; bootstrap permanently disabled');
+  res.status(201).json({ admin: publicAdmin(rec), csrfToken: csrf });
+});
+
 app.post('/api/admin/login', async (req, res) => {
   await admReady;
   const ip = reqIp(req), username = String(req.body?.username || '').trim().slice(0, 64), password = String(req.body?.password || '').slice(0, 256);
@@ -285,6 +328,24 @@ app.post('/api/admin/change-password', admAuth, admCsrf, async (req, res) => {
   updateAdmin(admin.id, { passwordHash: await hashPassword(nextPw), mustChangePassword: 0 });
   deleteAdminSessions(admin.id, req.admTokenHash);
   admAudit(admin, 'password_change', admin.id, admin.username, reqIp(req), wasTemp ? 'First-login mandatory change completed' : 'Password changed');
+  const fresh = getAdminById(admin.id), csrf = rotateCsrf(req, res);
+  res.json({ admin: publicAdmin(fresh), csrfToken: csrf });
+});
+
+
+app.post('/api/admin/first-login/setup', admAuth, admCsrf, async (req, res) => {
+  const admin = req.admin;
+  if (!admin.mustChangePassword) return res.status(403).json({ error: 'not_required', message: 'Your credentials are already set. Use Change Password to update your password.' });
+  const newUsername = String(req.body?.newUsername || '').trim(), newPassword = String(req.body?.newPassword || '').slice(0, 256);
+  if (!validateUsername(newUsername)) return res.status(400).json({ error: 'weak_username', message: 'Username must be 3–32 characters: letters, numbers, . _ -' });
+  const existing = getAdminByUsername(newUsername);
+  if (existing && existing.id !== admin.id) return res.status(409).json({ error: 'username_taken', message: 'That username is already in use.' });
+  const perr = passwordError(newPassword, newUsername); if (perr) return res.status(400).json({ error: 'weak_password', message: perr });
+  if (await verifyPassword(newPassword, admin.passwordHash)) return res.status(400).json({ error: 'same_password', message: 'New password must differ from your temporary password.' });
+  const renamed = newUsername.toLowerCase() !== String(admin.username).toLowerCase();
+  updateAdmin(admin.id, { username: newUsername, passwordHash: await hashPassword(newPassword), mustChangePassword: 0 });
+  deleteAdminSessions(admin.id, req.admTokenHash);
+  admAudit(admin, 'first_login_credentials_set', admin.id, newUsername, reqIp(req), renamed ? 'Username changed and password set on first login' : 'Password set on first login (username kept)');
   const fresh = getAdminById(admin.id), csrf = rotateCsrf(req, res);
   res.json({ admin: publicAdmin(fresh), csrfToken: csrf });
 });

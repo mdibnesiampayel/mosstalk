@@ -1,13 +1,14 @@
-// Admin auth/RBAC end-to-end test. Run against a disposable server instance:
-//   ADMIN_BOOTSTRAP_USERNAME=superadmin ADMIN_BOOTSTRAP_PASSWORD=<temp> PORT=3004 node server.js   (in a temp dir)
-//   ADMIN_BOOTSTRAP_PASSWORD=<same temp> node test-admin.js
-// Defaults to http://127.0.0.1:3004. Never run against a production/preview account you care about:
-// it changes the bootstrapped password and creates/deletes moderator accounts on that instance.
+// Admin auth/RBAC + first-run setup end-to-end test. Run against a DISPOSABLE server instance
+// with a FRESH database and only the setup secret configured (no bootstrap password):
+//   mkdir /tmp/admintest && cd /tmp/admintest
+//   ADMIN_SETUP_SECRET=<secret> PORT=3004 node /home/user/server.js
+//   ADMIN_SETUP_SECRET=<same secret> node test-admin.js        (from repo root)
+// Defaults to http://127.0.0.1:3004. Never run against a real deployment account.
 const assert = require('node:assert/strict'), { execFileSync } = require('child_process');
 const { io } = require('socket.io-client');
 const BASE = process.env.ADMIN_TEST_URL || 'http://127.0.0.1:3004';
-const BOOT_PW = process.env.ADMIN_BOOTSTRAP_PASSWORD;
-assert(BOOT_PW, 'ADMIN_BOOTSTRAP_PASSWORD env required (the bootstrap temp password of the test server)');
+const SETUP_SECRET = process.env.ADMIN_SETUP_SECRET;
+assert(SETUP_SECRET, 'ADMIN_SETUP_SECRET env required (must match the test server)');
 let n = 0; const pass = label => console.log(`PASS ${++n}: ${label}`);
 
 class C {
@@ -43,85 +44,87 @@ async function makeReport() {
 
 (async () => {
   const sup = new C();
-  // 1 unauthenticated access blocked
-  let r = await sup.req('GET', '/api/admin/team'); assert.equal(r.status, 401); pass('unauthenticated /team -> 401');
-  r = await sup.req('GET', '/api/admin/dashboard'); assert.equal(r.status, 401); pass('unauthenticated /dashboard -> 401');
-  // 2 wrong password generic
-  r = await sup.login('superadmin', 'definitely-wrong-password'); assert.equal(r.status, 401); assert.equal(r.data.message, 'Invalid username or password.'); pass('wrong password -> generic 401');
-  // 3 bootstrap login + flags + cookie flags
-  r = await sup.login('superadmin', BOOT_PW);
-  assert.equal(r.status, 200); assert.equal(r.data.admin.role, 'SUPER_ADMIN'); assert.equal(r.data.admin.mustChangePassword, true);
-  assert(sup.lastSetCookie.some(c => c.startsWith('admin_session=') && c.includes('HttpOnly')), 'session cookie must be HttpOnly');
-  assert(sup.lastSetCookie.some(c => c.startsWith('admin_session=') && c.includes('SameSite=Lax')), 'session cookie SameSite=Lax');
-  pass('bootstrap login: SUPER_ADMIN + mustChangePassword + HttpOnly/SameSite cookie');
-  // 4 must-change blocks protected routes
-  r = await sup.req('GET', '/api/admin/dashboard'); assert.equal(r.status, 403); assert.equal(r.data.error, 'password_change_required'); pass('mustChangePassword blocks dashboard (403)');
-  r = await sup.req('GET', '/api/admin/team'); assert.equal(r.status, 403); pass('mustChangePassword blocks team (403)');
-  // 5 change-password validation
-  r = await sup.req('POST', '/api/admin/change-password', { currentPassword: 'wrong-current-pw', newPassword: 'NewStrongPass2026!' }); assert.equal(r.status, 401); pass('change-password wrong current -> 401');
-  r = await sup.req('POST', '/api/admin/change-password', { currentPassword: BOOT_PW, newPassword: 'short' }); assert.equal(r.status, 400); pass('change-password weak new -> 400');
-  r = await sup.req('POST', '/api/admin/change-password', { currentPassword: BOOT_PW, newPassword: BOOT_PW }); assert.equal(r.status, 400); pass('change-password same as current -> 400');
-  r = await sup.req('POST', '/api/admin/change-password', { currentPassword: BOOT_PW, newPassword: 'SuperNewPass2026!' }); assert.equal(r.status, 200); assert.equal(r.data.admin.mustChangePassword, false); pass('mandatory password change succeeds');
-  // 6 old temp invalidated, new password works for future logins
-  const fresh = new C(); r = await fresh.login('superadmin', BOOT_PW); assert.equal(r.status, 401); pass('temporary bootstrap password invalidated after change');
-  r = await fresh.login('superadmin', 'SuperNewPass2026!'); assert.equal(r.status, 200); pass('new password works for future logins');
-  // 7 CSRF enforced on mutations
+  // --- first-run setup ---
+  let r = await sup.req('GET', '/api/admin/setup/status');
+  assert.equal(r.status, 200); assert.equal(r.data.needsSetup, true); assert.equal(r.data.setupAvailable, true);
+  assert.ok(!JSON.stringify(r.data).includes(SETUP_SECRET), 'secret must never leak'); pass('setup status: needsSetup + available, no secret leaked');
+  r = await sup.req('POST', '/api/admin/setup/check', { username: 'admin' }, { csrf: false });
+  assert.equal(r.status, 403); assert.equal(r.data.error, 'invalid_default_username'); pass('wrong default username at step 1 -> 403 (no password asked)');
+  r = await sup.req('POST', '/api/admin/setup/check', { username: 'superadmin' }, { csrf: false });
+  assert.equal(r.status, 200); assert.ok(!JSON.stringify(r.data).includes(SETUP_SECRET)); pass('correct default username -> setup page unlocked, secret still hidden');
+  r = await sup.req('GET', '/api/admin/team'); assert.equal(r.status, 401); pass('unauthenticated /team -> 401');
+  r = await sup.req('POST', '/api/admin/setup', { defaultUsername: 'superadmin', setupSecret: 'wrong-secret-value', newUsername: 'rootadmin', newPassword: 'SuperNewPass2026!' }, { csrf: false });
+  assert.equal(r.status, 401); assert.equal(r.data.error, 'invalid_setup_secret'); pass('default username alone cannot claim ownership (wrong bootstrap secret -> 401)');
+  r = await sup.req('POST', '/api/admin/setup', { defaultUsername: 'superadmin', setupSecret: SETUP_SECRET, newUsername: 'rootadmin', newPassword: 'short' }, { csrf: false });
+  assert.equal(r.status, 400); pass('setup with weak password -> 400');
+  r = await sup.req('POST', '/api/admin/setup', { defaultUsername: 'superadmin', setupSecret: SETUP_SECRET, newUsername: 'rootadmin', newPassword: 'SuperNewPass2026!' }, { csrf: false });
+  assert.equal(r.status, 201); assert.equal(r.data.admin.username, 'rootadmin'); assert.equal(r.data.admin.role, 'SUPER_ADMIN'); assert.equal(r.data.admin.mustChangePassword, false);
+  assert(sup.lastSetCookie.some(c => c.startsWith('admin_session=') && c.includes('HttpOnly'))); pass('first-run setup creates Super Admin (custom username) + auto-login session');
+  r = await sup.req('GET', '/api/admin/setup/status'); assert.equal(r.data.needsSetup, false); pass('setup permanently disabled after completion (status)');
+  const freshSetup = new C();
+  r = await freshSetup.req('POST', '/api/admin/setup', { defaultUsername: 'superadmin', setupSecret: SETUP_SECRET, newUsername: 'second', newPassword: 'SecondPass2026!' }, { csrf: false });
+  assert.equal(r.status, 409); assert.equal(r.data.error, 'setup_already_completed'); pass('second setup attempt -> 409 (bootstrap authorization invalidated)');
+  r = await freshSetup.req('POST', '/api/admin/setup/check', { username: 'superadmin' }, { csrf: false }); assert.equal(r.status, 409); pass('username-only step also closed after setup');
+  r = await freshSetup.login('superadmin', 'SuperNewPass2026!'); assert.equal(r.status, 401); pass('original default username no longer works (admin chose a different one)');
+  r = await freshSetup.login('rootadmin', 'wrong-password'); assert.equal(r.status, 401); assert.equal(r.data.message, 'Invalid username or password.'); pass('wrong password -> generic 401');
+  r = await freshSetup.login('rootadmin', 'SuperNewPass2026!'); assert.equal(r.status, 200); pass('custom username + new password works for future logins');
+  // --- CSRF + privilege escalation ---
   r = await sup.req('POST', '/api/admin/team', { username: 'mod.csrf' }, { csrf: false }); assert.equal(r.status, 403); assert.equal(r.data.error, 'csrf_failed'); pass('mutation without CSRF token -> 403');
-  // 8 privilege escalation via role field rejected
   r = await sup.req('POST', '/api/admin/team', { username: 'mod.evil', role: 'SUPER_ADMIN' }); assert.equal(r.status, 400); pass('creating SUPER_ADMIN via team endpoint -> 400');
-  // 9 create moderator with generated temp
+  // --- moderator creation + first-login rename ---
   r = await sup.req('POST', '/api/admin/team', { username: 'mod.amina' });
   assert.equal(r.status, 201); assert.equal(r.data.moderator.role, 'MODERATOR'); assert.equal(r.data.moderator.mustChangePassword, true); assert.ok(r.data.tempPassword.length >= 16);
-  const aminaTemp = r.data.tempPassword, aminaId = r.data.moderator.id; pass('Super Admin creates Moderator with generated temp password');
+  const aminaTemp = r.data.tempPassword, aminaId = r.data.moderator.id; pass('Super Admin creates Moderator with temporary credentials');
   r = await sup.req('POST', '/api/admin/team', { username: 'MOD.AMINA' }); assert.equal(r.status, 409); pass('duplicate username (case-insensitive) -> 409');
-  // 10 moderator first login flow
   const mod = new C(); r = await mod.login('mod.amina', aminaTemp); assert.equal(r.status, 200); assert.equal(r.data.admin.mustChangePassword, true);
-  r = await mod.req('GET', '/api/admin/reports'); assert.equal(r.status, 403); assert.equal(r.data.error, 'password_change_required'); pass('moderator blocked until first-login password change');
-  r = await mod.req('POST', '/api/admin/change-password', { currentPassword: aminaTemp, newPassword: 'ModNewPass2026!' }); assert.equal(r.status, 200); pass('moderator completes mandatory change');
-  // 11 moderator RBAC denials (server-side)
+  r = await mod.req('GET', '/api/admin/reports'); assert.equal(r.status, 403); assert.equal(r.data.error, 'password_change_required'); pass('moderator blocked until first-login credential creation');
+  r = await mod.req('POST', '/api/admin/first-login/setup', { newUsername: 'rootadmin', newPassword: 'ModNewPass2026!' }); assert.equal(r.status, 409); pass('first-login rename to taken username -> 409');
+  r = await mod.req('POST', '/api/admin/first-login/setup', { newUsername: 'mod.aminah', newPassword: 'ModNewPass2026!' });
+  assert.equal(r.status, 200); assert.equal(r.data.admin.username, 'mod.aminah'); assert.equal(r.data.admin.mustChangePassword, false); pass('moderator changes username + password on first login');
+  const oldMod = new C(); r = await oldMod.login('mod.amina', 'ModNewPass2026!'); assert.equal(r.status, 401); pass('old temporary username no longer works');
+  r = await oldMod.login('mod.aminah', 'ModNewPass2026!'); assert.equal(r.status, 200); pass('new moderator username + password works');
+  // --- moderator RBAC denials (server-side) ---
   r = await mod.req('GET', '/api/admin/team'); assert.equal(r.status, 403); pass('moderator GET /team -> 403');
   r = await mod.req('POST', '/api/admin/team', { username: 'mod.nope' }); assert.equal(r.status, 403); pass('moderator cannot create moderators -> 403');
   r = await mod.req('GET', '/api/admin/audit'); assert.equal(r.status, 403); pass('moderator GET /audit -> 403');
   r = await mod.req('PUT', '/api/admin/settings', { brand: 'Hacked' }); assert.equal(r.status, 403); pass('moderator PUT /settings -> 403');
-  // 12 report flow handled by moderator
+  // --- report flow handled by moderator ---
   await makeReport(); pass('socket report created through real two-client flow');
   r = await mod.req('GET', '/api/admin/reports'); assert.equal(r.status, 200);
   const rep = (r.data.reports || []).find(x => !x.resolved); assert.ok(rep, 'open report exists'); assert.ok(JSON.stringify(rep.evidence).includes('bad message for report'));
   pass('moderator sees limited report evidence');
   r = await mod.req('POST', `/api/admin/reports/${rep.id}/notes`, { text: 'Reviewed: spam link removed, warned user.' }); assert.equal(r.status, 201); pass('moderator adds moderation note');
   r = await mod.req('POST', `/api/admin/reports/${rep.id}/resolve`, {}); assert.equal(r.status, 200); pass('moderator resolves report');
-  // 13 lockout after 5 failed attempts on a throwaway moderator
+  // --- lockout + super-admin reset + keep-username first login ---
   r = await sup.req('POST', '/api/admin/team', { username: 'mod.lock', password: 'LockTempPass2026!' }); assert.equal(r.status, 201); const lockId = r.data.moderator.id; pass('moderator created with admin-set temporary password');
   const lc = new C();
   for (let i = 0; i < 5; i++) { const rr = await lc.login('mod.lock', 'wrong-password-' + i); assert.equal(rr.status, 401); }
   r = await lc.login('mod.lock', 'LockTempPass2026!'); assert.equal(r.status, 429); assert.equal(r.data.error, 'account_locked'); pass('5 failed logins -> 15-min lockout (correct password still 429)');
-  // 14 super admin reset clears lock + forces change
   r = await sup.req('POST', `/api/admin/team/${lockId}/reset-password`, {}); assert.equal(r.status, 200); assert.ok(r.data.tempPassword); const lockNewTemp = r.data.tempPassword;
-  r = await lc.login('mod.lock', lockNewTemp); assert.equal(r.status, 200); assert.equal(r.data.admin.mustChangePassword, true); pass('Super Admin password reset unlocks + forces change on next login');
-  r = await lc.req('POST', '/api/admin/change-password', { currentPassword: lockNewTemp, newPassword: 'LockNewPass2026!' }); assert.equal(r.status, 200); pass('reset moderator completes change');
-  // 15 deactivate -> sessions revoked + login denied; reactivate ->login works
+  r = await lc.login('mod.lock', lockNewTemp); assert.equal(r.status, 200); assert.equal(r.data.admin.mustChangePassword, true); pass('Super Admin password reset unlocks + forces first-login setup');
+  r = await lc.req('POST', '/api/admin/first-login/setup', { newUsername: 'mod.lock', newPassword: 'LockNewPass2026!' });
+  assert.equal(r.status, 200); assert.equal(r.data.admin.username, 'mod.lock'); assert.equal(r.data.admin.mustChangePassword, false); pass('moderator may keep the same username on first login');
+  // --- deactivate / reactivate / revoke ---
   r = await sup.req('PATCH', `/api/admin/team/${aminaId}`, { active: false }); assert.equal(r.status, 200); assert.equal(r.data.moderator.active, false); pass('Super Admin deactivates moderator');
   r = await mod.req('GET', '/api/admin/me'); assert.equal(r.status, 401); pass('deactivation revokes active sessions');
-  const mc = new C(); r = await mc.login('mod.amina', 'ModNewPass2026!'); assert.equal(r.status, 401); pass('deactivated account cannot log in');
+  const mc = new C(); r = await mc.login('mod.aminah', 'ModNewPass2026!'); assert.equal(r.status, 401); pass('deactivated account cannot log in');
   r = await sup.req('PATCH', `/api/admin/team/${aminaId}`, { active: true }); assert.equal(r.status, 200);
-  r = await mc.login('mod.amina', 'ModNewPass2026!'); assert.equal(r.status, 200); pass('reactivated account can log in again');
-  // 16 revoke sessions + /me
+  r = await mc.login('mod.aminah', 'ModNewPass2026!'); assert.equal(r.status, 200); pass('reactivated account can log in again');
   r = await sup.req('POST', `/api/admin/team/${aminaId}/revoke-sessions`, {}); assert.equal(r.status, 200);
   r = await mc.req('GET', '/api/admin/me'); assert.equal(r.status, 401); pass('revoke-sessions ends moderator session');
-  // 17 settings roundtrip via /init (super only, moderator denied above)
+  // --- settings roundtrip ---
   r = await sup.req('PUT', '/api/admin/settings', { brand: 'MossTalkTest', announcement: 'Test announcement' }); assert.equal(r.status, 200);
   let init = await (await fetch(BASE + '/init')).json(); assert.equal(init.brand, 'MossTalkTest'); assert.equal(init.announcement, 'Test announcement'); pass('settings update applies to public /init');
   r = await sup.req('PUT', '/api/admin/settings', { brand: 'MossTalk', announcement: '' }); assert.equal(r.status, 200);
-  // 18 audit trail + per-moderator activity
+  // --- audit ---
   r = await sup.req('GET', '/api/admin/audit?limit=500'); assert.equal(r.status, 200);
   const actions = new Set((r.data.audit || []).map(x => x.action));
-  for (const a of ['bootstrap_super_admin_created', 'login_success', 'login_failed', 'login_locked', 'password_change', 'moderator_created', 'moderator_deactivated', 'password_reset', 'report_note_added', 'report_resolved', 'settings_changed']) assert.ok(actions.has(a), 'missing audit action ' + a);
-  pass('audit log contains all key security/moderation actions');
+  for (const a of ['setup_completed', 'setup_failed', 'login_success', 'login_failed', 'login_locked', 'first_login_credentials_set', 'moderator_created', 'moderator_deactivated', 'password_reset', 'report_note_added', 'report_resolved', 'settings_changed']) assert.ok(actions.has(a), 'missing audit action ' + a);
+  pass('audit log contains setup + security + moderation actions');
   r = await sup.req('GET', `/api/admin/team/${aminaId}/activity`); assert.equal(r.status, 200); assert.ok((r.data.activity || []).length >= 3); pass('per-moderator activity history');
-  r = await mc.login('mod.amina', 'ModNewPass2026!'); r = await mc.req('GET', '/api/admin/audit/mine'); assert.equal(r.status, 200); pass('moderator can view own activity');
-  // 19 old /manage gone
+  r = await mc.login('mod.aminah', 'ModNewPass2026!'); r = await mc.req('GET', '/api/admin/audit/mine'); assert.equal(r.status, 200); pass('moderator can view own activity');
   r = await sup.req('POST', '/manage', { password: 'x', code: '123456' }); assert.equal(r.status, 404); pass('legacy /manage endpoint removed (404)');
-  // 20 password hashes at rest
+  // --- hashes at rest ---
   const dbPath = process.env.ADMIN_TEST_DB || '/tmp/admintest/store.db';
   try {
     const rows = JSON.parse(execFileSync('sqlite3', ['-json', dbPath, 'select username,passwordHash from admins']).toString() || '[]');
@@ -129,7 +132,7 @@ async function makeReport() {
     for (const row of rows) { assert.ok(row.passwordHash.startsWith('$argon2id$') || row.passwordHash.startsWith('scrypt$'), 'strong hash format'); assert.ok(!row.passwordHash.includes('Pass2026')); }
     pass('passwords stored as Argon2id/scrypt hashes, never plaintext');
   } catch (e) { console.log('SKIP hash-at-rest check:', e.message); }
-  // 21 cleanup throwaway moderators
+  // --- cleanup ---
   r = await sup.req('DELETE', `/api/admin/team/${lockId}`, {}); assert.equal(r.status, 200);
   r = await sup.req('DELETE', `/api/admin/team/${aminaId}`, {}); assert.equal(r.status, 200); pass('Super Admin deletes moderator accounts');
   const gone = new C(); r = await gone.login('mod.lock', 'LockNewPass2026!'); assert.equal(r.status, 401); pass('deleted moderator cannot log in');

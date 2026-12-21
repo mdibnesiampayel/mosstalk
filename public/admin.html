@@ -311,6 +311,7 @@ function showLogin(msg){
 
 /* ---------------- Mandatory / voluntary password change ---------------- */
 function showChange(forced,msg){
+  if(forced){ showFirstLoginSetup(); return; }
   $('app').innerHTML=`
   <div class="center-shell"><form class="change-card" id="changeForm" novalidate>
     ${brandHtml(false)}
@@ -370,6 +371,175 @@ function showChange(forced,msg){
     finally{ if($('chBtn')){const b=$('chBtn');b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=`${icon('key-round')} ${forced?'SAVE & CONTINUE':'UPDATE PASSWORD'}`;icons();} }
   };
   setTimeout(()=>$('curPw')&&$('curPw').focus(),60);
+}
+
+/* ---------------- First-run setup (username-only step) ---------------- */
+let enteredDefault='';
+function bindEyes(){document.querySelectorAll('[data-eye]').forEach(b=>{if(b.dataset.bound)return;b.dataset.bound='1';b.onclick=()=>{const inp=$(b.dataset.eye);if(!inp)return;const show=inp.type==='password';inp.type=show?'text':'password';b.innerHTML=icon(show?'eye-off':'eye');icons();b.setAttribute('aria-label',show?'Hide password':'Show password');b.setAttribute('aria-pressed',String(show));}})}
+const orbitSvg=`<svg class="orbit" viewBox="0 0 560 560" fill="none" aria-hidden="true"><defs><linearGradient id="og" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fd6a8" stop-opacity=".7"/><stop offset="1" stop-color="#7fd6a8" stop-opacity="0"/></linearGradient></defs><g class="rings"><circle cx="280" cy="280" r="120" stroke="url(#og)" stroke-width="1.2"/><ellipse cx="280" cy="280" rx="230" ry="86" stroke="#7fd6a840" transform="rotate(-24 280 280)"/><ellipse cx="280" cy="280" rx="260" ry="110" stroke="#ffffff1f" transform="rotate(32 280 280)"/><circle cx="392" cy="198" r="5" fill="#a8d8b9"/><circle cx="118" cy="356" r="4" fill="#e8b4a3"/><circle cx="468" cy="330" r="3.5" fill="#ffffff90"/><circle cx="280" cy="280" r="7" fill="#7fd6a8"/><circle cx="280" cy="280" r="20" stroke="#7fd6a855"/></g></svg>`;
+function setupLayout(cardHtml,heroTitle,heroText){
+  $('app').innerHTML=`<div class="login-wrap">
+    <section class="login-hero">${brandHtml(true)}${orbitSvg}
+      <div class="hero-copy"><div class="eyebrow" style="color:#8fbf9f">First-time setup</div><h1>${heroTitle}</h1><p>${heroText}</p>
+      <div class="hero-points"><span>${icon('lock')} One-time bootstrap</span><span>${icon('shield-check')} Permanently disabled after setup</span></div></div>
+    </section>
+    <section class="login-panel"><div class="login-card">${cardHtml}</div></section>
+  </div>`;
+  icons();
+}
+function showSetupUsername(available){
+  setupLayout(`
+    ${brandHtml(false)}
+    <h2>Administrator setup</h2>
+    <p class="lede">This Admin Console has not been initialized yet. Enter the deployment's <b>default username</b> to begin — no password is asked on this step.</p>
+    <div class="alert err ${available?'':'show'}" id="suAlert" role="alert">${available?'':'First-run setup is not enabled on this deployment. Set <b>ADMIN_SETUP_SECRET</b> in the server environment, then reload this page.'}</div>
+    <form id="suForm" novalidate>
+      <div class="field"><label for="suUser">Default Username</label>
+        <div class="inp-wrap"><input id="suUser" name="username" autocomplete="username" placeholder="Default username" ${available?'':'disabled'}></div>
+        <div class="hint">Provided by your deployment configuration.</div></div>
+      <button class="btn-secure" id="suBtn" type="submit" ${available?'':'disabled'}>CONTINUE SETUP ${icon('arrow-right')}</button>
+    </form>
+    <div class="login-foot">${icon('shield-check')} For security, creating the first administrator also requires the deployment bootstrap secret on the next step.</div>`,
+    'Set up your<br><em>admin</em> console.','One careful first step, then this setup screen can never be used again.');
+  if(!available)return;
+  setTimeout(()=>$('suUser')&&$('suUser').focus(),60);
+  $('suForm').onsubmit=async e=>{
+    e.preventDefault();
+    const alertBox=$('suAlert'),u=$('suUser').value.trim();
+    alertBox.classList.remove('show');
+    if(!u){alertBox.textContent='Please enter the default username.';alertBox.classList.add('show');return}
+    const btn=$('suBtn');btn.disabled=true;btn.innerHTML='<span class="mini-spin"></span> CHECKING…';
+    try{
+      const {status,data}=await api('/api/admin/setup/check',{body:{username:u},allow401:true,csrf:false});
+      if(status===200){
+        enteredDefault=u;
+        try{sessionStorage.setItem('setup_default_username',u);sessionStorage.setItem('setup_checked_at',String(Date.now()))}catch(err){}
+        history.pushState(null,'','/admin/setup');
+        showSetupForm();
+        return;
+      }
+      alertBox.textContent=data.message||'That is not the default username for this deployment.';alertBox.classList.add('show');
+    }catch(err){alertBox.textContent='Could not reach the server. Please try again.';alertBox.classList.add('show')}
+    finally{if($('suBtn')){const b=$('suBtn');b.disabled=false;b.innerHTML=`CONTINUE SETUP ${icon('arrow-right')}`;icons();}}
+  };
+}
+function showSetupForm(){
+  setupLayout(`
+    ${brandHtml(false)}
+    <h2>Create Your Admin Credentials</h2>
+    <p class="lede">Choose the permanent Super Admin username and password. You may keep the default username or choose a completely different one.</p>
+    <div class="alert err" id="suAlert2" role="alert"></div>
+    <form id="setupForm" novalidate>
+      <div class="field"><label for="suNewUser">New Username</label>
+        <div class="inp-wrap"><input id="suNewUser" autocomplete="username" maxlength="32" value="${esc(enteredDefault)}"></div>
+        <div class="hint">3–32 characters: letters, numbers, . _ -</div></div>
+      <div class="field"><label for="suPw">New Password</label>
+        <div class="inp-wrap"><input id="suPw" type="password" autocomplete="new-password" placeholder="At least 12 characters">
+        <button type="button" class="eye-btn" data-eye="suPw" aria-label="Show password" aria-pressed="false">${icon('eye')}</button></div></div>
+      <div class="field"><label for="suConf">Confirm Password</label>
+        <div class="inp-wrap"><input id="suConf" type="password" autocomplete="new-password" placeholder="Repeat new password">
+        <button type="button" class="eye-btn" data-eye="suConf" aria-label="Show password" aria-pressed="false">${icon('eye')}</button></div></div>
+      <div class="field"><label for="suSecret">Bootstrap Authorization Secret</label>
+        <div class="inp-wrap"><input id="suSecret" type="password" autocomplete="off" placeholder="Deployment bootstrap secret">
+        <button type="button" class="eye-btn" data-eye="suSecret" aria-label="Show secret" aria-pressed="false">${icon('eye')}</button></div>
+        <div class="hint">The one-time secret from your server environment (<span class="mono">ADMIN_SETUP_SECRET</span>). Required to prove deployment control — never share it.</div></div>
+      <ul class="policy" id="suPolicy">
+        <li data-k="len"><span class="tick">${icon('check')}</span>At least 12 characters</li>
+        <li data-k="diffUser"><span class="tick">${icon('check')}</span>Password differs from username</li>
+        <li data-k="match"><span class="tick">${icon('check')}</span>Confirmation matches</li>
+      </ul>
+      <div style="height:16px"></div>
+      <button class="btn-secure" id="suCreateBtn" type="submit">${icon('key-round')} CREATE ADMIN ACCOUNT</button>
+      <button type="button" class="btn secondary" id="suBack" style="width:100%;margin-top:10px;justify-content:center">Back</button>
+    </form>`,
+    'Create your<br><em>admin</em> credentials.','Saved securely with Argon2id hashing. After this one-time setup, these credentials are the only way in.');
+  bindEyes();
+  const upd=()=>{
+    const nw=$('suPw').value,cf=$('suConf').value,un=$('suNewUser').value.trim().toLowerCase();
+    const checks={len:nw.length>=12,diffUser:!!nw&&nw.toLowerCase()!==un,match:!!cf&&nw===cf};
+    document.querySelectorAll('#suPolicy li').forEach(li=>li.classList.toggle('done',!!checks[li.dataset.k]));
+    return checks;
+  };
+  ['suNewUser','suPw','suConf'].forEach(id=>$(id).addEventListener('input',upd));upd();
+  $('suBack').onclick=()=>{history.replaceState(null,'','/admin');showSetupUsername(true)};
+  $('setupForm').onsubmit=async e=>{
+    e.preventDefault();
+    const alertBox=$('suAlert2');alertBox.classList.remove('show');
+    const checks=upd(),newUsername=$('suNewUser').value.trim(),newPassword=$('suPw').value,secret=$('suSecret').value;
+    if(!/^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(newUsername)){alertBox.textContent='Username must be 3–32 characters: letters, numbers, . _ -';alertBox.classList.add('show');return}
+    if(!checks.len||!checks.diffUser||!checks.match){alertBox.textContent='Please satisfy all password requirements below.';alertBox.classList.add('show');return}
+    if(!secret){alertBox.textContent='Enter the bootstrap authorization secret from your deployment environment.';alertBox.classList.add('show');return}
+    const btn=$('suCreateBtn');btn.disabled=true;btn.setAttribute('aria-busy','true');btn.innerHTML='<span class="mini-spin"></span> CREATING…';
+    try{
+      const {status,data}=await api('/api/admin/setup',{body:{defaultUsername:enteredDefault,setupSecret:secret,newUsername,newPassword},allow401:true,csrf:false});
+      if(status===200||status===201){
+        csrf=data.csrfToken||csrfFromCookie();
+        me={authenticated:true,admin:data.admin,perms:['*']};
+        try{sessionStorage.removeItem('setup_default_username');sessionStorage.removeItem('setup_checked_at')}catch(err){}
+        history.replaceState(null,'','/admin');
+        showDashboard('overview');
+        return;
+      }
+      alertBox.textContent=data.message||'Setup could not be completed.';alertBox.classList.add('show');
+      if(data.error==='setup_already_completed'){setTimeout(()=>{history.replaceState(null,'','/admin');showLogin('Administrator setup is already complete. Please sign in.')},1200)}
+    }catch(err){alertBox.textContent='Could not reach the server. Please try again.';alertBox.classList.add('show')}
+    finally{if($('suCreateBtn')){const b=$('suCreateBtn');b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=`${icon('key-round')} CREATE ADMIN ACCOUNT`;icons();}}
+  };
+  setTimeout(()=>$('suNewUser')&&$('suNewUser').focus(),60);
+}
+/* ---- first-login credential creation (new username + password) ---- */
+function showFirstLoginSetup(){
+  const currentName=me?.admin?.username||'';
+  $('app').innerHTML=`<div class="center-shell"><form class="change-card" id="flForm" novalidate>
+    ${brandHtml(false)}
+    <h2>Create Your Admin Credentials</h2>
+    <p class="lede">You signed in with a temporary password. Choose your permanent <b>username</b> and <b>password</b> to continue — you may keep your current username or change it.</p>
+    <div class="alert err" id="flAlert" role="alert"></div>
+    <div class="field"><label for="flUser">New Username</label>
+      <div class="inp-wrap"><input id="flUser" autocomplete="username" maxlength="32" value="${esc(currentName)}"></div>
+      <div class="hint">3–32 characters: letters, numbers, . _ -</div></div>
+    <div class="field"><label for="flPw">New Password</label>
+      <div class="inp-wrap"><input id="flPw" type="password" autocomplete="new-password" placeholder="At least 12 characters">
+      <button type="button" class="eye-btn" data-eye="flPw" aria-label="Show password" aria-pressed="false">${icon('eye')}</button></div></div>
+    <div class="field"><label for="flConf">Confirm Password</label>
+      <div class="inp-wrap"><input id="flConf" type="password" autocomplete="new-password" placeholder="Repeat new password">
+      <button type="button" class="eye-btn" data-eye="flConf" aria-label="Show password" aria-pressed="false">${icon('eye')}</button></div></div>
+    <ul class="policy" id="flPolicy">
+      <li data-k="len"><span class="tick">${icon('check')}</span>At least 12 characters</li>
+      <li data-k="diffUser"><span class="tick">${icon('check')}</span>Password differs from username</li>
+      <li data-k="match"><span class="tick">${icon('check')}</span>Confirmation matches</li>
+    </ul>
+    <div style="height:16px"></div>
+    <button class="btn-secure" id="flBtn" type="submit">${icon('key-round')} SAVE &amp; CONTINUE</button>
+  </form></div>`;
+  icons(); bindEyes();
+  const upd=()=>{
+    const nw=$('flPw').value,cf=$('flConf').value,un=$('flUser').value.trim().toLowerCase();
+    const checks={len:nw.length>=12,diffUser:!!nw&&nw.toLowerCase()!==un,match:!!cf&&nw===cf};
+    document.querySelectorAll('#flPolicy li').forEach(li=>li.classList.toggle('done',!!checks[li.dataset.k]));
+    return checks;
+  };
+  ['flUser','flPw','flConf'].forEach(id=>$(id).addEventListener('input',upd));upd();
+  $('flForm').onsubmit=async e=>{
+    e.preventDefault();
+    const alertBox=$('flAlert');alertBox.classList.remove('show');
+    const checks=upd(),newUsername=$('flUser').value.trim(),newPassword=$('flPw').value;
+    if(!/^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(newUsername)){alertBox.textContent='Username must be 3–32 characters: letters, numbers, . _ -';alertBox.classList.add('show');return}
+    if(!checks.len||!checks.diffUser||!checks.match){alertBox.textContent='Please satisfy all password requirements below.';alertBox.classList.add('show');return}
+    const btn=$('flBtn');btn.disabled=true;btn.setAttribute('aria-busy','true');btn.innerHTML='<span class="mini-spin"></span> SAVING…';
+    try{
+      const {status,data}=await api('/api/admin/first-login/setup',{body:{newUsername,newPassword},allow401:true});
+      if(status===200){
+        if(data.csrfToken)csrf=data.csrfToken;
+        if(me&&data.admin)me.admin=data.admin;
+        showDashboard('overview');
+        return;
+      }
+      alertBox.textContent=data.message||'Could not save your credentials.';alertBox.classList.add('show');
+    }catch(err){if($('flAlert')){alertBox.textContent='Could not reach the server. Please try again.';alertBox.classList.add('show')}}
+    finally{if($('flBtn')){const b=$('flBtn');b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=`${icon('key-round')} SAVE &amp; CONTINUE`;icons();}}
+  };
+  setTimeout(()=>$('flUser')&&$('flUser').focus(),60);
 }
 
 /* ---------------- Dashboard shell ---------------- */
@@ -652,11 +822,23 @@ async function loadMe(afterLogin){
   try{
     const res=await fetch('/api/admin/me',{credentials:'same-origin'});
     let data={}; try{data=await res.json()}catch(e){}
-    if(res.status!==200||!data.authenticated){ showLogin(afterLogin?'Signed in, but the session could not be verified. Please try again.':''); return; }
-    me=data; csrf=data.csrfToken||csrfFromCookie();
-    if(me.admin.mustChangePassword){ showChange(true); return; }
-    showDashboard('overview');
-  }catch(e){ showLogin('Could not reach the server. Please try again.'); }
+    if(res.status===200&&data.authenticated){
+      me=data; csrf=data.csrfToken||csrfFromCookie();
+      if(me.admin.mustChangePassword){ showChange(true); return; }
+      showDashboard('overview'); return;
+    }
+  }catch(e){ showLogin('Could not reach the server. Please try again.'); return; }
+  try{
+    const sr=await fetch('/api/admin/setup/status',{credentials:'same-origin'});
+    const sd=await sr.json().catch(()=>({}));
+    if(sd.needsSetup){
+      const def=sessionStorage.getItem('setup_default_username'), checkedAt=sessionStorage.getItem('setup_checked_at');
+      if(location.pathname.endsWith('/setup')&&def&&checkedAt&&Date.now()-Number(checkedAt)<600000){ enteredDefault=def; showSetupForm(); return; }
+      if(location.pathname.endsWith('/setup')) history.replaceState(null,'','/admin');
+      showSetupUsername(sd.setupAvailable!==false); return;
+    }
+  }catch(e){}
+  showLogin(afterLogin?'Signed in, but the session could not be verified. Please try again.':'');
 }
 loadMe(false);
 </script>
