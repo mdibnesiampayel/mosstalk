@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/init", "destination": "/api/index.js" },
+    { "source": "/manage", "destination": "/api/index.js" },
+    { "source": "/admin", "destination": "/api/index.js" },
+    { "source": "/socket.io/(.*)", "destination": "/api/index.js" }
+  ],
+  "functions": {
+    "api/index.js": { "maxDuration": 300 }
+  }
+}

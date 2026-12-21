@@ -16,3 +16,7 @@ Run `npm test` with a fresh local server on port 3000 and no other visitors. Pas
 ## GitHub / deployment note
 
 This repository contains one long-lived Node.js/Socket.IO process. Vercel can host GitHub import static assets only if the frontend is adapted; the live chat backend needs a persistent Node host (or a serverless-compatible realtime architecture) because sessions, queues, rooms, and sockets are in-memory.
+
+## Vercel deployment
+
+See VERCEL.md. The GitHub repo also needs the Vercel files (api/index.js, vercel.json, websocket-only client, memory report fallback) pushed before a dashboard import will run chat. Vercel is suitable for testing; production realtime needs Redis/shared state or a long-running backend host. Local/Docker startup is unchanged.
