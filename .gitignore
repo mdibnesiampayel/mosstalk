@@ -1,0 +1,11 @@
+node_modules/
+store.db
+*.db
+.env
+.env.*
+!.env.example
+MossTalk.zip
+uploads/
+*.log
+coverage/
+dist/
