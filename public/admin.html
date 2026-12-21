@@ -1,3 +1,664 @@
-<meta name=viewport content="width=device-width,initial-scale=1"><link rel=stylesheet href=style.css><main><section><h2>Moderation</h2><form onsubmit="event.preventDefault();load()"><input id=pw type=password placeholder=Password required><input id=otp placeholder="Authenticator code" required><button class="primary wide">Sign in / refresh</button></form></section><div id=data></div></main><script>
-async function load(target,resolve){let res=await fetch('/manage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:pw.value,code:otp.value,target,resolve})});if(!res.ok)return data.textContent='Access denied or rate limited';let d=await res.json();data.innerHTML=`<section>${d.online} online · ${d.rooms} chats · ${d.waiting} waiting · ${d.games} games</section><h3>Reports</h3>`;function card(text,title,fn){let a=document.createElement('section');a.style='overflow-wrap:anywhere;white-space:pre-wrap';a.textContent=text;let b=document.createElement('button');b.className='wide';b.textContent=title;b.onclick=fn;a.append(b);data.append(a)}for(let r of d.reports)card(new Date(r.time).toLocaleString()+'\n'+r.target+'\n'+r.reason+'\n'+JSON.parse(r.evidence).map(m=>m.i+': '+m.v).join('\n'),r.resolved?'Resolved':'Resolve',()=>load(null,r.id));data.insertAdjacentHTML('beforeend','<h3>Sessions</h3>');for(let x of d.sessions)card(x.id+'\n'+new Date(x.born).toLocaleString(),x.ban?'Unban':'Ban session',()=>load(x.id))}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MossTalk Admin Console</title>
+<style>
+:root{
+  --forest:#0e2419; --forest2:#143324; --deep:#08130e; --pine:#1d4a33;
+  --cream:#f7f2e7; --paper:#fffdf7; --ink:#17251d; --muted:#6d7a6e; --line:#ddd5c2;
+  --green:#1f9d72; --green-d:#147a57; --sage:#9fc6ab; --amber:#b97a1d; --amber-bg:#fbefdc;
+  --red:#b3402f; --red-bg:#fbeae6; --radius:18px;
+  --serif:Georgia,'Iowan Old Style','Times New Roman',serif;
+  --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:var(--sans);background:var(--cream);color:var(--ink);-webkit-font-smoothing:antialiased}
+button{font-family:inherit;cursor:pointer}
+input,select,textarea{font-family:inherit}
+:focus-visible{outline:3px solid #67c79c;outline-offset:2px;border-radius:6px}
+svg.ic{width:18px;height:18px;vertical-align:-3px;flex:none}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}
+.eyebrow{font-size:11px;letter-spacing:.28em;font-weight:700;text-transform:uppercase}
+.brandmark{display:flex;align-items:center;gap:10px}
+.brandmark .mark{width:34px;height:30px;flex:none}
+.brandmark .word{font-family:var(--serif);font-weight:700;font-size:21px;letter-spacing:.2px}
+.brandmark .sub{font-size:9.5px;letter-spacing:.3em;font-weight:700;opacity:.75;text-transform:uppercase}
+/* ---------- boot ---------- */
+#boot{min-height:100dvh;display:grid;place-items:center;background:radial-gradient(900px 600px at 80% -10%,#1c4630,transparent),var(--deep);color:var(--cream)}
+#boot .inner{text-align:center}
+.spinner{width:34px;height:34px;margin:18px auto 0;border-radius:50%;border:3px solid #ffffff2e;border-top-color:#7fd6a8;animation:spin 0.9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* ---------- login ---------- */
+.login-wrap{min-height:100dvh;display:grid;grid-template-columns:1.15fr 1fr}
+.login-hero{position:relative;overflow:hidden;background:radial-gradient(1100px 800px at 85% 0%,#20513999,transparent 60%),linear-gradient(160deg,var(--forest2),var(--deep) 70%);color:var(--cream);padding:34px 44px;display:flex;flex-direction:column}
+.login-hero .orbit{position:absolute;right:-140px;top:8%;width:560px;height:560px;opacity:.9;pointer-events:none}
+.login-hero .orbit .rings{animation:slowspin 60s linear infinite;transform-origin:50% 50%}
+@keyframes slowspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.login-hero .orbit .rings{animation:none}.spinner{animation-duration:2s}}
+.login-hero .hero-copy{margin-top:auto;max-width:520px;position:relative}
+.login-hero h1{font-family:var(--serif);font-weight:500;font-size:clamp(34px,4.6vw,58px);line-height:1.08;margin:14px 0 16px}
+.login-hero h1 em{font-style:italic;color:#a8d8b9}
+.login-hero p{color:#cfe0d2;font-size:16px;line-height:1.6;margin:0;max-width:440px}
+.login-hero .hero-points{display:flex;gap:22px;margin-top:26px;flex-wrap:wrap;font-size:13px;color:#b9d2be}
+.login-hero .hero-points span{display:flex;align-items:center;gap:7px}
+.login-panel{display:flex;align-items:center;justify-content:center;padding:34px 26px;background:linear-gradient(180deg,#fbf7ec,var(--cream))}
+.login-card{width:min(100%,420px)}
+.login-card .brandmark{color:var(--forest);margin-bottom:34px}
+.login-card h2{font-family:var(--serif);font-size:32px;font-weight:500;margin:0 0 8px;color:var(--forest)}
+.login-card .lede{color:var(--muted);margin:0 0 28px;font-size:15px}
+.field{margin-bottom:18px}
+.field label{display:block;font-size:11px;letter-spacing:.18em;font-weight:700;text-transform:uppercase;color:var(--pine);margin-bottom:8px}
+.field .hint{font-size:12.5px;color:var(--muted);margin-top:6px}
+.field .ferr{display:none;font-size:13px;color:var(--red);margin-top:6px}
+.field.invalid .ferr{display:block}
+.field.invalid input{border-color:var(--red)}
+.inp-wrap{position:relative}
+.inp-wrap input{width:100%;padding:14px 44px 14px 15px;border:1px solid var(--line);border-radius:13px;background:#fff;font-size:16px;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+.inp-wrap input:focus{border-color:var(--green);box-shadow:0 0 0 4px #1f9d7222;outline:none}
+.eye-btn{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--muted);width:38px;height:38px;border-radius:10px;display:grid;place-items:center}
+.eye-btn:hover{color:var(--forest);background:#00000008}
+.btn-secure{width:100%;border:0;border-radius:14px;background:linear-gradient(160deg,var(--forest2),var(--forest));color:var(--cream);font-size:13px;font-weight:700;letter-spacing:.24em;padding:17px 16px;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 14px 30px #0e241933;transition:filter .15s,transform .1s}
+.btn-secure:hover{filter:brightness(1.25)}
+.btn-secure:active{transform:scale(.99)}
+.btn-secure[disabled]{opacity:.65;cursor:wait}
+.btn-secure .mini-spin{width:16px;height:16px;border-radius:50%;border:2px solid #ffffff44;border-top-color:#fff;animation:spin .8s linear infinite}
+.alert{display:none;border-radius:13px;padding:13px 15px;font-size:14px;margin-bottom:18px;line-height:1.5}
+.alert.show{display:block}
+.alert.err{background:var(--red-bg);color:#7c2718;border:1px solid #eec2b8}
+.alert.ok{background:#e6f4ec;color:#14532d;border:1px solid #bfe3cd}
+.login-foot{margin-top:22px;font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:7px;justify-content:center;text-align:center}
+.policy{list-style:none;margin:10px 0 0;padding:0;font-size:13.5px;color:var(--muted)}
+.policy li{display:flex;gap:8px;align-items:center;margin:5px 0}
+.policy li .tick{width:19px;height:19px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;color:#fff;flex:none}
+.policy li.done{color:var(--green-d)}
+.policy li.done .tick{background:var(--green);border-color:var(--green)}
+.policy li .tick svg{width:11px;height:11px}
+/* ---------- change password shell ---------- */
+.center-shell{min-height:100dvh;display:grid;place-items:center;padding:22px;background:radial-gradient(900px 700px at 80% -10%,#1c4630,transparent),var(--deep)}
+.change-card{background:var(--paper);border-radius:26px;width:min(100%,470px);padding:36px 34px;box-shadow:0 30px 80px #0008}
+.change-card .brandmark{color:var(--forest);margin-bottom:26px}
+.change-card h2{font-family:var(--serif);font-weight:500;font-size:29px;margin:0 0 8px;color:var(--forest)}
+.change-card .lede{color:var(--muted);margin:0 0 24px;font-size:14.5px;line-height:1.55}
+/* ---------- dashboard ---------- */
+.dash{display:grid;grid-template-columns:264px 1fr;min-height:100dvh}
+.sidebar{background:linear-gradient(180deg,var(--forest2),var(--deep));color:var(--cream);padding:26px 18px;display:flex;flex-direction:column;gap:8px;position:sticky;top:0;height:100dvh}
+.sidebar .brandmark{margin:2px 6px 20px}
+.nav-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:transparent;border:0;color:#cfe0d2;padding:12px 13px;border-radius:12px;font-size:14.5px;font-weight:600}
+.nav-item:hover{background:#ffffff12;color:#fff}
+.nav-item.active{background:#ffffff1c;color:#fff;box-shadow:inset 3px 0 0 #7fd6a8}
+.side-spacer{flex:1}
+.who{border-top:1px solid #ffffff22;padding-top:16px;margin:8px 6px 0}
+.who .uname{font-weight:700;display:flex;align-items:center;gap:8px}
+.role-chip{display:inline-block;font-size:10px;letter-spacing:.14em;font-weight:800;padding:4px 9px;border-radius:999px;background:#7fd6a833;color:#a8e6c3;margin-top:7px}
+.role-chip.mod{background:#ffd98a26;color:#ffdf9e}
+.side-actions{display:flex;gap:8px;margin-top:14px}
+.side-actions button{flex:1;background:#ffffff14;border:1px solid #ffffff2b;color:var(--cream);border-radius:11px;padding:10px 6px;font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px}
+.side-actions button:hover{background:#ffffff24}
+.main{padding:30px 34px 60px;max-width:1180px;width:100%;margin:0 auto}
+.main-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
+.main-head h1{font-family:var(--serif);font-weight:500;font-size:clamp(27px,4vw,38px);margin:4px 0 4px;color:var(--forest)}
+.main-head p{margin:0;color:var(--muted);font-size:14.5px}
+.chip-user{background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:700;color:var(--pine);display:flex;gap:8px;align-items:center}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:14px;margin-bottom:22px}
+.stat{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:18px;box-shadow:0 6px 20px #3a2d1208}
+.stat .k{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:700;display:flex;gap:7px;align-items:center}
+.stat .v{font-family:var(--serif);font-size:34px;margin-top:8px;color:var(--forest)}
+.stat.warn{border-color:#e8b4a3;background:#fdf3ee}
+.stat.warn .v{color:var(--red)}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:16px;box-shadow:0 6px 20px #3a2d1208}
+.panel h3{font-family:var(--serif);font-weight:600;font-size:20px;margin:0 0 6px;color:var(--forest)}
+.panel .sub{color:var(--muted);font-size:13.5px;margin:0 0 16px}
+.btn{border:0;border-radius:11px;padding:11px 16px;font-size:13.5px;font-weight:700;background:var(--forest);color:var(--cream);display:inline-flex;align-items:center;gap:8px}
+.btn:hover{filter:brightness(1.3)}
+.btn.secondary{background:#efe8d6;color:var(--forest);border:1px solid var(--line)}
+.btn.secondary:hover{background:#e7ddc6;filter:none}
+.btn.danger{background:var(--red)}
+.btn.ghost{background:transparent;color:var(--pine);border:1px solid var(--line)}
+.btn.small{padding:8px 12px;font-size:12.5px;border-radius:9px}
+.btn[disabled]{opacity:.55;cursor:wait}
+.rowflex{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.rowflex>*{flex:0 0 auto}
+.grow{flex:1!important;min-width:0}
+.textin,select.textin{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px;color:var(--ink);width:100%}
+.textin:focus{border-color:var(--green);box-shadow:0 0 0 4px #1f9d7222;outline:none}
+.searchbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.searchbar .grow{min-width:220px}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.06em;padding:5px 10px;border-radius:999px;background:#e9f4ec;color:#17603f}
+.badge.amber{background:var(--amber-bg);color:#8a5a10}
+.badge.red{background:var(--red-bg);color:var(--red)}
+.badge.grey{background:#ece7d9;color:#6d7a6e}
+.badge.dark{background:var(--forest);color:var(--cream)}
+.item{border:1px solid var(--line);border-radius:15px;padding:16px;margin-bottom:12px;background:#fff}
+.item-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.item-title{font-weight:800;font-size:15.5px}
+.item-meta{color:var(--muted);font-size:12.5px;margin-top:3px}
+.evi{margin-top:12px;display:grid;gap:7px}
+.evi .msg{max-width:82%;padding:9px 13px;border-radius:14px;font-size:14px;background:#f1ebdb;border-bottom-left-radius:4px}
+.evi .msg.reporter{justify-self:end;background:#dcf2e5;border-bottom-left-radius:14px;border-bottom-right-radius:4px;text-align:right}
+.evi .who2{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+.notes{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px;display:grid;gap:7px}
+.note{font-size:13.5px;background:#f7f2e3;border-radius:10px;padding:8px 11px}
+.note b{color:var(--pine)}
+.note-form{display:flex;gap:8px;margin-top:10px}
+.note-form input{flex:1}
+.empty{border:1.5px dashed var(--line);border-radius:15px;padding:28px;text-align:center;color:var(--muted);font-size:14px}
+.avatar{width:44px;height:44px;border-radius:50%;background:linear-gradient(150deg,var(--pine),var(--green-d));color:#fff;display:grid;place-items:center;font-weight:800;font-family:var(--serif);font-size:17px;flex:none}
+.modrow{display:flex;gap:14px;align-items:flex-start}
+.modrow .grow{min-width:0}
+.meta-grid{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12.5px;color:var(--muted);margin-top:7px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.tempbox{display:none;background:#eef7ee;border:1.5px solid #9cccab;border-radius:15px;padding:16px;margin-bottom:16px}
+.tempbox.show{display:block}
+.tempbox .pw{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:17px;font-weight:800;letter-spacing:.03em;background:#fff;border:1px dashed #7dbb93;border-radius:10px;padding:12px;margin:10px 0;word-break:break-all}
+.auditrow{display:grid;grid-template-columns:150px 150px 1fr;gap:12px;padding:11px 4px;border-bottom:1px solid #eee6d2;font-size:13.5px;align-items:baseline}
+.auditrow:last-child{border-bottom:0}
+.act-chip{font-size:11px;font-weight:800;letter-spacing:.05em;background:#eef0e4;color:var(--pine);border-radius:7px;padding:4px 8px;display:inline-block}
+.bar-row{display:grid;grid-template-columns:210px 1fr 44px;gap:12px;align-items:center;font-size:13.5px;margin:8px 0}
+.bar-track{height:11px;background:#eee6d2;border-radius:99px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,var(--green-d),var(--green));border-radius:99px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:900px){
+  .login-wrap{grid-template-columns:1fr}
+  .login-hero{padding:26px 24px 30px;min-height:34dvh}
+  .login-hero .orbit{width:340px;height:340px;right:-120px;top:-40px;opacity:.6}
+  .login-hero h1{font-size:31px}
+  .login-hero .hero-copy{margin-top:26px}
+  .login-hero .hero-points{display:none}
+  .login-panel{padding:28px 20px 40px;align-items:flex-start}
+  .dash{grid-template-columns:1fr}
+  .sidebar{position:static;height:auto;padding:16px;flex-direction:column}
+  .sidebar .brandmark{margin-bottom:12px}
+  .side-nav{display:flex;gap:7px;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}
+  .nav-item{width:auto;white-space:nowrap;padding:10px 13px;font-size:13px}
+  .nav-item.active{box-shadow:inset 0 -3px 0 #7fd6a8}
+  .side-spacer{display:none}
+  .who{border-top:0;padding-top:4px;margin:6px 2px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .who .uname{display:inline}
+  .role-chip{margin-top:0}
+  .side-actions{margin-top:0;margin-left:auto}
+  .side-actions button{flex:none;padding:9px 12px}
+  .side-actions .lbl{display:none}
+  .main{padding:20px 14px 50px}
+  .two{grid-template-columns:1fr}
+  .auditrow{grid-template-columns:1fr;gap:3px}
+  .bar-row{grid-template-columns:120px 1fr 36px}
+  .change-card{padding:28px 22px}
+}
+</style>
+</head>
+<body>
+<div id="app"><div id="boot"><div class="inner">
+  <div class="brandmark" style="justify-content:center;color:var(--cream)"><span id="bootmark"></span><span style="text-align:left"><span class="word">MossTalk</span><br><span class="sub">Admin Console</span></span></div>
+  <div class="spinner" aria-label="Loading"></div>
+</div></div></div>
+<script src="icons.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const icon=(n,cls)=>`<i data-lucide="${n}" class="${cls||'ic'}"></i>`;
+const icons=()=>{window.lucide&&lucide.createIcons()};
+const fmtT=t=>t?new Date(t).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):'Never';
+const fmtD=t=>t?new Date(t).toLocaleDateString([],{dateStyle:'medium'}):'—';
+const logoMark=`<svg class="mark" viewBox="0 0 40 34" aria-hidden="true"><rect x="1" y="3" width="25" height="24" rx="11" fill="#1f9d72"/><rect x="15" y="3" width="24" height="24" rx="11" fill="#e0655a"/><circle cx="21" cy="14" r="1.8" fill="#0e2419"/><circle cx="27" cy="14" r="1.8" fill="#0e2419"/><circle cx="33" cy="14" r="1.8" fill="#0e2419"/></svg>`;
+const brandHtml=(light)=>`<div class="brandmark" style="${light?'color:var(--cream)':''}">${logoMark}<span><span class="word">MossTalk</span><br><span class="sub">Admin Console</span></span></div>`;
+$('bootmark').innerHTML=logoMark;
+let csrf='', me=null, tab='overview', loginBusy=false;
+function csrfFromCookie(){const m=document.cookie.match(/(?:^|; )admin_csrf=([^;]+)/);return m?decodeURIComponent(m[1]):''}
+async function api(path,opts={}){
+  const headers={...(opts.body?{'content-type':'application/json'}:{})};
+  const tok=opts.csrf===false?'':(csrf||csrfFromCookie());
+  if(tok)headers['x-csrf-token']=tok;
+  const res=await fetch(path,{method:opts.method||(opts.body?'POST':'GET'),credentials:'same-origin',headers,body:opts.body?JSON.stringify(opts.body):undefined});
+  let data={}; try{data=await res.json()}catch(e){}
+  if(res.status===401&&!opts.allow401&&!path.endsWith('/login')&&!path.endsWith('/me')){ me=null;csrf=''; showLogin('Your session has expired. Please sign in again.'); throw new Error('unauthorized'); }
+  if(res.status===403&&data.error==='password_change_required'){ showChange(true); throw new Error('password_change_required'); }
+  return {status:res.status,data};
+}
+function pageTitle(t,s){return `<div class="main-head"><div><div class="eyebrow" style="color:var(--green-d)">MossTalk Admin</div><h1>${t}</h1><p>${s||''}</p></div><span class="chip-user">${icon('shield-check')}${esc(me.admin.username)} · ${me.admin.role==='SUPER_ADMIN'?'Super Admin':'Moderator'}</span></div>`}
+function isSuper(){return me&&me.admin.role==='SUPER_ADMIN'}
+
+/* ---------------- Login ---------------- */
+function showLogin(msg){
+  me=null; tab='overview';
+  $('app').innerHTML=`
+  <div class="login-wrap">
+    <section class="login-hero" aria-hidden="false">
+      ${brandHtml(true)}
+      <svg class="orbit" viewBox="0 0 560 560" fill="none" aria-hidden="true">
+        <defs><linearGradient id="og" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fd6a8" stop-opacity=".7"/><stop offset="1" stop-color="#7fd6a8" stop-opacity="0"/></linearGradient></defs>
+        <g class="rings">
+          <circle cx="280" cy="280" r="120" stroke="url(#og)" stroke-width="1.2"/>
+          <ellipse cx="280" cy="280" rx="230" ry="86" stroke="#7fd6a840" transform="rotate(-24 280 280)"/>
+          <ellipse cx="280" cy="280" rx="260" ry="110" stroke="#ffffff1f" transform="rotate(32 280 280)"/>
+          <circle cx="392" cy="198" r="5" fill="#a8d8b9"/>
+          <circle cx="118" cy="356" r="4" fill="#e8b4a3"/>
+          <circle cx="468" cy="330" r="3.5" fill="#ffffff90"/>
+          <circle cx="280" cy="280" r="7" fill="#7fd6a8"/>
+          <circle cx="280" cy="280" r="20" stroke="#7fd6a855"/>
+        </g>
+      </svg>
+      <div class="hero-copy">
+        <div class="eyebrow" style="color:#8fbf9f">Trusted moderation</div>
+        <h1>Quietly keeping<br><em>conversations</em> safe.</h1>
+        <p>Review reports, support strangers, and care for the community — with the calm precision of a well-run studio.</p>
+        <div class="hero-points">
+          <span>${icon('lock')} Encrypted sessions</span>
+          <span>${icon('shield-check')} Role-based access</span>
+          <span>${icon('scroll-text')} Full audit trail</span>
+        </div>
+      </div>
+    </section>
+    <section class="login-panel">
+      <form class="login-card" id="loginForm" novalidate>
+        ${brandHtml(false)}
+        <h2>Welcome back</h2>
+        <p class="lede">Sign in with your administrator account. Access is restricted and logged.</p>
+        <div class="alert err" id="loginAlert" role="alert"></div>
+        <div class="field" id="f_user">
+          <label for="username">Username</label>
+          <div class="inp-wrap"><input id="username" name="username" autocomplete="username" placeholder="Your username" aria-describedby="e_user"></div>
+          <div class="ferr" id="e_user" role="alert"></div>
+        </div>
+        <div class="field" id="f_pw">
+          <label for="password">Password</label>
+          <div class="inp-wrap">
+            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Your password" aria-describedby="e_pw">
+            <button type="button" class="eye-btn" id="eyeBtn" aria-label="Show password" aria-pressed="false">${icon('eye')}</button>
+          </div>
+          <div class="ferr" id="e_pw" role="alert"></div>
+        </div>
+        <button class="btn-secure" id="loginBtn" type="submit">${icon('lock')} SECURE LOGIN</button>
+        <div class="login-foot">${icon('shield-check')} Protected by rate limiting &amp; audit logging. No public registration.</div>
+      </form>
+    </section>
+  </div>`;
+  icons();
+  const alertBox=$('loginAlert');
+  if(msg){alertBox.textContent=msg;alertBox.classList.add('show')}
+  $('eyeBtn').onclick=()=>{
+    const p=$('password'),show=p.type==='password';
+    p.type=show?'text':'password';
+    $('eyeBtn').innerHTML=icon(show?'eye-off':'eye');icons();
+    $('eyeBtn').setAttribute('aria-label',show?'Hide password':'Show password');$('eyeBtn').setAttribute('aria-pressed',String(show));p.focus();
+  };
+  $('loginForm').onsubmit=async e=>{
+    e.preventDefault(); if(loginBusy)return;
+    const u=$('username').value.trim(),p=$('password').value; let bad=false;
+    const mark=(fid,eid,text)=>{$(fid).classList.toggle('invalid',!!text);if(text)$(eid).textContent=text;bad=bad||!!text};
+    mark('f_user','e_user',u?'':'Please enter your username.');
+    mark('f_pw','e_pw',p?'':'Please enter your password.');
+    if(bad){alertBox.classList.remove('show');return}
+    loginBusy=true; const btn=$('loginBtn'); btn.disabled=true; btn.setAttribute('aria-busy','true');
+    btn.innerHTML='<span class="mini-spin"></span> VERIFYING…';
+    alertBox.classList.remove('show');
+    try{
+      const {status,data}=await api('/api/admin/login',{body:{username:u,password:p},allow401:true,csrf:false});
+      if(status===200&&data.admin){
+        csrf=data.csrfToken||csrfFromCookie();
+        await loadMe(true);
+        return;
+      }
+      alertBox.textContent=data.message||'Invalid username or password.'; alertBox.classList.add('show');
+      $('password').value=''; $('password').focus();
+    }catch(err){ alertBox.textContent='Could not reach the server. Please try again.'; alertBox.classList.add('show'); }
+    finally{ loginBusy=false; if($('loginBtn')){const b=$('loginBtn');b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=`${icon('lock')} SECURE LOGIN`;icons();} }
+  };
+  setTimeout(()=>$('username')&&$('username').focus(),60);
+}
+
+/* ---------------- Mandatory / voluntary password change ---------------- */
+function showChange(forced,msg){
+  $('app').innerHTML=`
+  <div class="center-shell"><form class="change-card" id="changeForm" novalidate>
+    ${brandHtml(false)}
+    <h2>${forced?'Set a new password':'Change password'}</h2>
+    <p class="lede">${forced?'This is required on first login. Your temporary password will stop working as soon as you save a new one.':'Choose a new password for future sign-ins. Other sessions will be signed out.'}</p>
+    <div class="alert err" id="chAlert" role="alert"></div>
+    <div class="alert ok" id="chOk"></div>
+    <div class="field"><label for="curPw">Current password</label>
+      <div class="inp-wrap"><input id="curPw" type="password" autocomplete="current-password" placeholder="Temporary password">
+      <button type="button" class="eye-btn" data-eye="curPw" aria-label="Show password">${icon('eye')}</button></div></div>
+    <div class="field"><label for="newPw">New password</label>
+      <div class="inp-wrap"><input id="newPw" type="password" autocomplete="new-password" placeholder="At least 12 characters">
+      <button type="button" class="eye-btn" data-eye="newPw" aria-label="Show password">${icon('eye')}</button></div>
+      <div class="hint">Use 12+ characters. Store it safely — there is no email recovery.</div></div>
+    <div class="field"><label for="confPw">Confirm new password</label>
+      <div class="inp-wrap"><input id="confPw" type="password" autocomplete="new-password" placeholder="Repeat new password">
+      <button type="button" class="eye-btn" data-eye="confPw" aria-label="Show password">${icon('eye')}</button></div></div>
+    <ul class="policy" id="policy">
+      <li data-k="len"><span class="tick">${icon('check')}</span>At least 12 characters</li>
+      <li data-k="diffUser"><span class="tick">${icon('check')}</span>Different from username</li>
+      <li data-k="diffCur"><span class="tick">${icon('check')}</span>Different from current password</li>
+      <li data-k="match"><span class="tick">${icon('check')}</span>Confirmation matches</li>
+    </ul>
+    <div style="height:16px"></div>
+    <button class="btn-secure" id="chBtn" type="submit">${icon('key-round')} ${forced?'SAVE & CONTINUE':'UPDATE PASSWORD'}</button>
+    ${forced?'':'<button type="button" class="btn secondary" id="chBack" style="width:100%;margin-top:10px;justify-content:center">Back to dashboard</button>'}
+  </form></div>`;
+  icons();
+  if(msg){const a=$('chOk');a.textContent=msg;a.classList.add('show')}
+  document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const inp=$(b.dataset.eye);const show=inp.type==='password';inp.type=show?'text':'password';b.innerHTML=icon(show?'eye-off':'eye');icons();b.setAttribute('aria-label',show?'Hide password':'Show password')});
+  const upd=()=>{
+    const cur=$('curPw').value,nw=$('newPw').value,cf=$('confPw').value,un=(me?.admin?.username||'').toLowerCase();
+    const checks={len:nw.length>=12,diffUser:!!nw&&nw.toLowerCase()!==un,diffCur:!!nw&&nw!==cur,match:!!cf&&nw===cf};
+    document.querySelectorAll('#policy li').forEach(li=>li.classList.toggle('done',!!checks[li.dataset.k]));
+    return checks;
+  };
+  ['curPw','newPw','confPw'].forEach(id=>$(id).addEventListener('input',upd)); upd();
+  if(!forced)$('chBack').onclick=()=>showDashboard(tab||'overview');
+  $('changeForm').onsubmit=async e=>{
+    e.preventDefault();
+    const alertBox=$('chAlert'); alertBox.classList.remove('show');
+    const checks=upd(), cur=$('curPw').value, nw=$('newPw').value;
+    if(!cur){alertBox.textContent='Enter your current password.';alertBox.classList.add('show');return}
+    if(!checks.len||!checks.diffUser||!checks.diffCur||!checks.match){alertBox.textContent='Please satisfy all password requirements below.';alertBox.classList.add('show');return}
+    const btn=$('chBtn'); btn.disabled=true; btn.setAttribute('aria-busy','true'); btn.innerHTML='<span class="mini-spin"></span> SAVING…';
+    try{
+      const {status,data}=await api('/api/admin/change-password',{body:{currentPassword:cur,newPassword:nw},allow401:true});
+      if(status===200){
+        if(data.csrfToken)csrf=data.csrfToken;
+        if(me&&data.admin)me.admin=data.admin;
+        if(forced||me?.admin?.mustChangePassword===false){ tab='overview'; showDashboard('overview'); setTimeout(()=>{const n=sessionStorage.getItem('adm_notice');},0); }
+        else showDashboard(tab);
+        return;
+      }
+      alertBox.textContent=data.message||'Could not change your password.'; alertBox.classList.add('show');
+    }catch(err){ if(!$('chAlert'))return; alertBox.textContent='Could not reach the server. Please try again.'; alertBox.classList.add('show'); }
+    finally{ if($('chBtn')){const b=$('chBtn');b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=`${icon('key-round')} ${forced?'SAVE & CONTINUE':'UPDATE PASSWORD'}`;icons();} }
+  };
+  setTimeout(()=>$('curPw')&&$('curPw').focus(),60);
+}
+
+/* ---------------- Dashboard shell ---------------- */
+const NAV=[
+  {id:'overview',label:'Overview',icon:'layout-dashboard'},
+  {id:'reports',label:'Reports',icon:'flag'},
+  {id:'users',label:'Users & Sessions',icon:'users'},
+  {id:'team',label:'Team Management',icon:'user-plus',super:true},
+  {id:'analytics',label:'Analytics',icon:'activity'},
+  {id:'audit',label:'Audit Log',icon:'scroll-text',super:true},
+  {id:'myactivity',label:'My Activity',icon:'timer'},
+  {id:'settings',label:'Settings',icon:'settings',super:true},
+];
+function showDashboard(targetTab){
+  tab=targetTab||tab||'overview';
+  if(!NAV.some(n=>n.id===tab)||(NAV.find(n=>n.id===tab).super&&!isSuper()))tab='overview';
+  const initials=(me.admin.username||'?').slice(0,2).toUpperCase();
+  $('app').innerHTML=`
+  <div class="dash">
+    <aside class="sidebar">
+      ${brandHtml(true)}
+      <nav class="side-nav" aria-label="Admin sections">
+        ${NAV.filter(n=>!n.super||isSuper()).map(n=>`<button class="nav-item ${n.id===tab?'active':''}" data-tab="${n.id}" aria-current="${n.id===tab}">${icon(n.icon)}${n.label}</button>`).join('')}
+      </nav>
+      <div class="side-spacer"></div>
+      <div class="who">
+        <div class="avatar" aria-hidden="true">${esc(initials)}</div>
+        <div><div class="uname">${esc(me.admin.username)}</div><span class="role-chip ${isSuper()?'':'mod'}">${esc(me.admin.role.replace('_',' '))}</span></div>
+        <div class="side-actions">
+          <button id="btnPass" type="button">${icon('key-round')}<span class="lbl">Password</span></button>
+          <button id="btnLogout" type="button">${icon('log-out')}<span class="lbl">Sign out</span></button>
+        </div>
+      </div>
+    </aside>
+    <main class="main" id="main"></main>
+  </div>`;
+  icons();
+  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showDashboard(b.dataset.tab));
+  $('btnLogout').onclick=async()=>{ try{await api('/api/admin/logout',{body:{}})}catch(e){} csrf='';me=null;showLogin('You have been signed out.') };
+  $('btnPass').onclick=()=>showChange(false);
+  ({overview:renderOverview,reports:renderReports,users:renderUsers,team:renderTeam,analytics:renderAnalytics,audit:renderAudit,myactivity:renderMyActivity,settings:renderSettings}[tab]||renderOverview)();
+}
+function loading(t){$('main').innerHTML=pageTitle(t||'','')+`<div class="empty"><span class="spinner" style="margin:0 auto 10px;border-top-color:var(--green-d);border-color:#ddd5c2;border-top-color:var(--green-d)"></span><br>Loading…</div>`;icons()}
+function statCard(k,v,ic,warn){return `<div class="stat ${warn?'warn':''}"><div class="k">${icon(ic)}${k}</div><div class="v">${v}</div></div>`}
+
+async function renderOverview(){
+  loading('Overview');
+  try{
+    const {data}=await api('/api/admin/dashboard');
+    const c=data.counts||{};
+    $('main').innerHTML=pageTitle('Overview','Live platform snapshot — updates as people come and go.')
+    +`<div class="cards">
+      ${statCard('Online now',c.online??'—','users')}
+      ${statCard('Active chats',c.rooms??'—','message-circle')}
+      ${statCard('In queue',c.waiting??'—','timer')}
+      ${statCard('Games in play',c.games??'—','gamepad-2')}
+      ${statCard('Open reports',data.openReports??'—','flag',data.openReports>0)}
+      ${statCard('All reports (retained)',data.totalReports??'—','scroll-text')}
+    </div>
+    <div class="panel"><h3>Needs attention</h3><p class="sub">${data.openReports?`There ${data.openReports===1?'is':'are'} <b>${data.openReports}</b> open report${data.openReports===1?'':'s'} awaiting review.`:'No open reports right now. Nice and quiet.'}</p>
+    <div class="rowflex"><button class="btn" onclick="showDashboard('reports')">${icon('flag')} Review reports</button><button class="btn secondary" onclick="showDashboard('users')">${icon('users')} View sessions</button></div></div>`;
+    icons();
+  }catch(e){ if($('main'))$('main').innerHTML=pageTitle('Overview','')+`<div class="empty">Could not load the dashboard.</div>`; }
+}
+
+async function renderReports(){
+  loading('Reports');
+  try{
+    const {data}=await api('/api/admin/reports');
+    let filter='open';
+    const draw=()=>{
+      const rows=(data.reports||[]).filter(r=>filter==='all'||(filter==='open'?!r.resolved:!!r.resolved));
+      $('main').innerHTML=pageTitle('Reports','Limited evidence only — the last messages before reporting. Ordinary chats are never stored.')
+      +`<div class="searchbar"><select class="textin grow" id="repFilter" aria-label="Filter reports" style="max-width:220px">
+          <option value="open" ${filter==='open'?'selected':''}>Open reports</option>
+          <option value="resolved" ${filter==='resolved'?'selected':''}>Resolved</option>
+          <option value="all" ${filter==='all'?'selected':''}>All reports</option></select></div>`
+      +(rows.length?rows.map(r=>`
+        <article class="item">
+          <div class="item-head"><div><div class="item-title">${esc(r.reason||'Report')}</div>
+          <div class="item-meta">${fmtT(r.time)} · Target session <span class="mono">${esc(r.target)}</span></div></div>
+          ${r.resolved?'<span class="badge grey">Resolved</span>':'<span class="badge red">Open</span>'}</div>
+          <div class="evi">${(r.evidence||[]).map(m=>`<div><div class="who2">${esc(m.i)}</div><div class="msg ${m.i==='Reporter'?'reporter':''}">${esc(m.v)}</div></div>`).join('')||'<div class="item-meta">No messages retained.</div>'}</div>
+          ${(r.notes||[]).length?`<div class="notes">${r.notes.map(n=>`<div class="note"><b>${esc(n.username)}</b> · ${fmtT(n.time)}<br>${esc(n.text)}</div>`).join('')}</div>`:''}
+          <div class="note-form"><input class="textin" data-note="${r.id}" maxlength="1000" placeholder="Add an internal moderation note…" aria-label="Moderation note">
+          <button class="btn secondary small" data-note-btn="${r.id}">${icon('plus')} Note</button>
+          ${r.resolved?'':`<button class="btn small" data-resolve="${r.id}">${icon('check')} Resolve</button>`}</div>
+        </article>`).join(''):'<div class="empty">No reports in this view.</div>');
+      icons();
+      $('repFilter').onchange=e=>{filter=e.target.value;draw()};
+      document.querySelectorAll('[data-resolve]').forEach(b=>b.onclick=async()=>{b.disabled=true;await api(`/api/admin/reports/${b.dataset.resolve}/resolve`,{body:{}});renderReports()});
+      document.querySelectorAll('[data-note-btn]').forEach(b=>b.onclick=async()=>{
+        const inp=document.querySelector(`[data-note="${b.dataset.noteBtn}"]`),text=inp.value.trim(); if(!text)return;
+        b.disabled=true; const {status}=await api(`/api/admin/reports/${b.dataset.noteBtn}/notes`,{body:{text}}); if(status===201)renderReports(); else b.disabled=false;
+      });
+    };
+    draw();
+  }catch(e){ if($('main'))$('main').innerHTML=pageTitle('Reports','')+`<div class="empty">Could not load reports.</div>`; }
+}
+
+async function renderUsers(){
+  loading('Users & Sessions');
+  try{
+    const {data}=await api('/api/admin/users');
+    const rows=data.users||[];
+    $('main').innerHTML=pageTitle('Users & Sessions','Anonymous session references only — there are no user accounts to inspect.')
+    +(rows.length?rows.map(u=>`
+      <article class="item"><div class="item-head"><div>
+        <div class="item-title mono">${esc(u.id)}</div>
+        <div class="item-meta">Started ${fmtT(u.born)}${u.inRoom?' · in a chat now':u.waiting?' · waiting to match':''}</div></div>
+        <div class="rowflex">
+          ${u.online?'<span class="badge">Online</span>':'<span class="badge grey">Offline</span>'}
+          ${u.banned?`<span class="badge red">Banned${u.banUntil?' until '+fmtT(u.banUntil):''}</span>`:''}
+          ${u.warns?`<span class="badge amber">${u.warns} warning${u.warns===1?'':'s'}</span>`:''}
+        </div></div>
+        <div class="actions">
+          <button class="btn secondary small" data-warn="${u.id}">${icon('message-square-warning')||icon('flag')} Warn</button>
+          ${u.banned?`<button class="btn secondary small" data-unban="${u.id}">${icon('check')} Unban</button>`:`<button class="btn danger small" data-ban="${u.id}">${icon('ban')} Ban session</button>`}
+        </div></article>`).join(''):'<div class="empty">No sessions yet. People will appear here while they use the site.</div>');
+    icons();
+    document.querySelectorAll('[data-warn]').forEach(b=>b.onclick=async()=>{
+      const reason=prompt('Warning reason (shown to the user):'); if(!reason||!reason.trim())return;
+      await api(`/api/admin/users/${b.dataset.warn}/warn`,{body:{reason:reason.trim()}}); renderUsers();
+    });
+    document.querySelectorAll('[data-ban]').forEach(b=>b.onclick=async()=>{
+      if(!confirm('Ban this session? Their chat ends and they cannot chat or match.'))return;
+      const reason=prompt('Ban reason (optional, stored in audit):')||'';
+      await api(`/api/admin/users/${b.dataset.ban}/ban`,{body:{reason}}); renderUsers();
+    });
+    document.querySelectorAll('[data-unban]').forEach(b=>b.onclick=async()=>{await api(`/api/admin/users/${b.dataset.unban}/unban`,{body:{}});renderUsers()});
+  }catch(e){ if($('main'))$('main').innerHTML=pageTitle('Users & Sessions','')+`<div class="empty">Could not load sessions.</div>`; }
+}
+
+function showTemp(pw,title){
+  const box=$('tempBox'); if(!box)return;
+  box.innerHTML=`<div class="eyebrow" style="color:var(--green-d)">${icon('key-round')} ${esc(title||'Temporary password — shown once')}</div>
+  <div class="pw" id="tempPw">${esc(pw)}</div>
+  <div class="rowflex"><button class="btn small" id="copyTemp">${icon('copy')} Copy</button>
+  <span style="font-size:13px;color:var(--muted)">Hand this to the moderator over a secure channel. It works <b>once</b> — they must set a new password at first login. We never store it in plain text.</span></div>`;
+  box.classList.add('show'); icons();
+  $('copyTemp').onclick=async()=>{ try{await navigator.clipboard.writeText(pw);$('copyTemp').innerHTML=`${icon('check')} Copied`;icons();}catch(e){const r=document.createRange();r.selectNode($('tempPw'));window.getSelection().removeAllRanges();window.getSelection().addRange(r);} };
+  box.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function genClientPw(){
+  const up='ABCDEFGHJKLMNPQRSTUVWXYZ',lo='abcdefghijkmnpqrstuvwxyz',di='23456789',sy='!@#$%^&*',all=up+lo+di+sy,buf=new Uint32Array(16);crypto.getRandomValues(buf);
+  const pick=s=>s[buf[Math.floor(Math.random()*1e9)%s.length]]; let out=[pick(up),pick(lo),pick(di),pick(sy)]; while(out.length<16)out.push(pick(all));
+  return out.join('');
+}
+
+async function renderTeam(){
+  loading('Team Management');
+  let search='',status='all',modCache={};
+  const draw=async()=>{
+    const qs=new URLSearchParams({search,status});
+    const {data}=await api('/api/admin/team?'+qs.toString());
+    const mods=data.moderators||[]; modCache=Object.fromEntries(mods.map(m=>[m.id,m]));
+    $('main').innerHTML=pageTitle('Team Management','Moderator accounts, sessions and password resets. Only you, the Super Admin, can manage this team.')
+    +`<div class="alert err" id="teamErr" role="alert"></div><div class="tempbox" id="tempBox"></div>
+    <div class="panel"><h3>${icon('user-plus')} Add Moderator</h3><p class="sub">Create a unique username. Leave the password blank and we will generate a secure temporary one — the new moderator must change it on first login.</p>
+      <form id="addMod"><div class="two">
+        <div class="field" style="margin:0"><label for="modUser">Username</label><input class="textin" id="modUser" required maxlength="32" placeholder="e.g. moderator.amina" autocomplete="off"></div>
+        <div class="field" style="margin:0"><label for="modPw">Temporary password (optional)</label><div class="rowflex"><input class="textin grow" id="modPw" type="password" maxlength="128" placeholder="Blank = auto-generate" autocomplete="new-password" style="flex:1"><button type="button" class="btn secondary" id="genPw">${icon('refresh-cw')} Generate</button></div></div>
+      </div>
+      <div class="rowflex" style="margin-top:14px"><button class="btn" type="submit">${icon('plus')} Create moderator</button>
+      <label style="font-size:13.5px;color:var(--muted);display:flex;gap:7px;align-items:center"><input type="checkbox" id="modActive" checked style="width:18px;height:18px;accent-color:var(--green-d)"> Account active immediately</label></div></form></div>
+    <div class="searchbar"><div class="grow"><input class="textin" id="teamSearch" placeholder="Search moderators…" aria-label="Search moderators" value="${esc(search)}"></div>
+      <select class="textin" id="teamStatus" style="max-width:190px" aria-label="Status filter"><option value="all">All statuses</option><option value="active" ${status==='active'?'selected':''}>Active</option><option value="inactive" ${status==='inactive'?'selected':''}>Inactive</option></select></div>
+    <div id="modList">`+(mods.length?mods.map(m=>`
+      <article class="item"><div class="modrow"><div class="avatar">${esc(m.username.slice(0,2).toUpperCase())}</div>
+        <div class="grow"><div class="item-head"><div><span class="item-title">${esc(m.username)}</span> <span class="badge dark">MODERATOR</span>
+          ${m.active?'<span class="badge">Active</span>':'<span class="badge red">Deactivated</span>'}
+          ${m.mustChangePassword?'<span class="badge amber">Password change pending</span>':''}</div></div>
+          <div class="meta-grid"><span>Created ${fmtD(m.createdAt)}</span><span>Last login ${m.lastLoginAt?fmtT(m.lastLoginAt):'Never'}</span><span>${m.sessionCount||0} active session${m.sessionCount===1?'':'s'}</span></div>
+          <div class="actions">
+            ${m.active?`<button class="btn secondary small" data-act="deactivate" data-id="${m.id}">${icon('user-x')} Deactivate</button>`:`<button class="btn secondary small" data-act="activate" data-id="${m.id}">${icon('check')} Activate</button>`}
+            <button class="btn secondary small" data-act="reset" data-id="${m.id}">${icon('key-round')} Reset password</button>
+            <button class="btn secondary small" data-act="revoke" data-id="${m.id}">${icon('log-out')} Revoke sessions</button>
+            <button class="btn ghost small" data-act="activity" data-id="${m.id}">${icon('scroll-text')} Activity</button>
+            <button class="btn danger small" data-act="delete" data-id="${m.id}">${icon('trash-2')} Delete</button>
+          </div>
+          <div id="act-${m.id}"></div>
+        </div></div></article>`).join(''):'<div class="empty">No moderators yet. Create the first one above.</div>')+`</div>`;
+    icons();
+    $('genPw').onclick=()=>{$('modPw').type='text';$('modPw').value=genClientPw()};
+    $('teamSearch').oninput=e=>{search=e.target.value;clearTimeout(window._tsT);window._tsT=setTimeout(draw,350)};
+    $('teamStatus').onchange=e=>{status=e.target.value;draw()};
+    $('addMod').onsubmit=async e=>{
+      e.preventDefault();
+      const err=$('teamErr');err.classList.remove('show');
+      const username=$('modUser').value.trim(),password=$('modPw').value,active=$('modActive').checked;
+      const {status:st,data:d2}=await api('/api/admin/team',{body:{username,...(password?{password}:{}),active}});
+      if(st===201){ showTemp(d2.tempPassword,'Temporary password for '+username); $('modUser').value='';$('modPw').value=''; setTimeout(draw,1200); }
+      else{err.textContent=d2.message||'Could not create the moderator.';err.classList.add('show');}
+    };
+    document.querySelectorAll('[data-act]').forEach(b=>b.onclick=async()=>{
+      const id=b.dataset.id,act=b.dataset.act,m=modCache[id]; b.disabled=true;
+      try{
+        if(act==='activate'||act==='deactivate'){await api(`/api/admin/team/${id}`,{method:'PATCH',body:{active:act==='activate'}});draw();}
+        else if(act==='revoke'){await api(`/api/admin/team/${id}/revoke-sessions`,{body:{}});draw();}
+        else if(act==='reset'){ if(!confirm(`Reset ${m.username}'s password? They will get a temporary password and must change it on next login. All their sessions end.`)){b.disabled=false;return}
+          const {data:d2}=await api(`/api/admin/team/${id}/reset-password`,{body:{}}); if(d2.tempPassword){await drawKeepTemp(d2.tempPassword,m.username)} }
+        else if(act==='delete'){ if(b.dataset.arm){await api(`/api/admin/team/${id}`,{method:'DELETE',body:{}});draw();}
+          else{b.dataset.arm='1';b.innerHTML=`${icon('trash-2')} Confirm delete`;icons();setTimeout(()=>{if(document.body.contains(b)){b.disabled=false;delete b.dataset.arm;b.innerHTML=`${icon('trash-2')} Delete`;icons()}},4000);} }
+        else if(act==='activity'){ const {data:d2}=await api(`/api/admin/team/${id}/activity`); const el=$('act-'+id);
+          el.innerHTML=`<div class="notes">${(d2.activity||[]).slice(0,20).map(r=>`<div class="note"><b>${esc(r.actorUsername)}</b> · ${esc(r.action)} · ${fmtT(r.time)}${r.details?`<br>${esc(r.details)}`:''}</div>`).join('')||'<div class="note">No recorded activity yet.</div>'}</div>`; icons(); b.disabled=false; }
+      }catch(e){ b.disabled=false; }
+    });
+  };
+  async function drawKeepTemp(pw,un){ await draw(); showTemp(pw,'New temporary password for '+un); }
+  draw();
+}
+
+function auditRows(rows){ return rows.length?rows.map(r=>`<div class="auditrow"><span style="color:var(--muted)">${fmtT(r.time)}</span><span><span class="act-chip">${esc(r.action)}</span></span><span><b>${esc(r.actorUsername)}</b>${r.targetUsername?` → ${esc(r.targetUsername)}`:''}${r.details?` · <span style="color:var(--muted)">${esc(r.details)}</span>`:''}<br><span class="mono" style="color:var(--muted)">${esc(r.ip||'')}</span></span></div>`).join(''):'<div class="empty">No audit entries match.</div>' }
+async function renderAudit(){
+  loading('Audit Log');
+  try{
+    const {data}=await api('/api/admin/audit?limit=500'); const all=data.audit||[];
+    $('main').innerHTML=pageTitle('Audit Log','Every sign-in, password change, team action and moderation decision — newest first.')
+    +`<div class="searchbar"><div class="grow"><input class="textin" id="auditQ" placeholder="Filter by action, person or detail…" aria-label="Filter audit log"></div></div>
+      <div class="panel" style="padding:8px 18px"><div id="auditList">${auditRows(all)}</div></div>`;
+    $('auditQ').oninput=e=>{const q=e.target.value.toLowerCase();$('auditList').innerHTML=auditRows(all.filter(r=>(r.action+' '+r.actorUsername+' '+(r.targetUsername||'')+' '+(r.details||'')).toLowerCase().includes(q)))};
+  }catch(e){ if($('main'))$('main').innerHTML=pageTitle('Audit Log','')+`<div class="empty">Could not load the audit log.</div>`; }
+}
+async function renderMyActivity(){
+  loading('My Activity');
+  try{
+    const {data}=await api('/api/admin/audit/mine');
+    $('main').innerHTML=pageTitle('My Activity','Your own recorded admin actions.')
+    +`<div class="panel" style="padding:8px 18px">${auditRows(data.audit||[])}</div>`;
+  }catch(e){ if($('main'))$('main').innerHTML=pageTitle('My Activity','')+`<div class="empty">Could not load your activity.</div>`; }
+}
+
+async function renderAnalytics(){
+  loading('Analytics');
+  try{
+    const {data}=await api('/api/admin/analytics'); const c=data.counts||{};
+    const reasonEntries=Object.entries(data.reportsByReason||{}).sort((a,b)=>b[1]-a[1]);
+    const maxR=Math.max(1,...reasonEntries.map(x=>x[1]));
+    $('main').innerHTML=pageTitle('Analytics','Current operational snapshot. History is limited to the retention window — regular chats are never stored.')
+    +`<div class="cards">${statCard('Online now',c.online??'—','users')}${statCard('Active chats',c.rooms??'—','message-circle')}${statCard('In queue',c.waiting??'—','timer')}${statCard('Known sessions',data.knownSessions??'—','clock')}</div>
+    <div class="two">
+      <div class="panel"><h3>Reports by reason</h3><p class="sub">${data.totalReports} retained report${data.totalReports===1?'':'s'} · ${data.openReports} open</p>
+      ${reasonEntries.length?reasonEntries.map(([k,v])=>`<div class="bar-row"><span>${esc(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/maxR*100)}%"></div></div><b>${v}</b></div>`).join(''):'<div class="empty">No reports retained.</div>'}</div>
+      <div class="panel"><h3>Games in play now</h3><p class="sub">Live game rooms by title</p>
+      ${Object.keys(data.activeGames||{}).length?Object.entries(data.activeGames).map(([k,v])=>`<div class="bar-row"><span>${esc(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,v*25)}%"></div></div><b>${v}</b></div>`).join(''):'<div class="empty">No games in play right now.</div>'}</div>
+    </div>`;
+    icons();
+  }catch(e){ if($('main'))$('main').innerHTML=pageTitle('Analytics','')+`<div class="empty">Could not load analytics.</div>`; }
+}
+
+async function renderSettings(){
+  loading('Settings');
+  try{
+    const {data}=await api('/api/admin/settings');
+    $('main').innerHTML=pageTitle('Platform Settings','Super Admin only. Changes apply immediately.')
+    +`<div class="alert ok" id="setOk"></div><div class="alert err" id="setErr" role="alert"></div>
+    <form class="panel" id="setForm"><h3>Branding & announcement</h3><p class="sub">Shown on the public homepage and in the browser tab.</p>
+      <div class="field"><label for="setBrand">Brand name</label><input class="textin" id="setBrand" maxlength="40" value="${esc(data.brand||'')}" required></div>
+      <div class="field"><label for="setAnn">Homepage announcement</label><input class="textin" id="setAnn" maxlength="200" value="${esc(data.announcement||'')}" placeholder="e.g. Talk again is here"><div class="hint">Leave empty for the default message.</div></div>
+      <button class="btn" type="submit">${icon('check')} Save settings</button></form>
+    <div class="panel"><h3>System</h3><p class="sub">Read-only configuration status</p>
+      <div class="meta-grid" style="font-size:13.5px;color:var(--ink)">
+        <span>Secure cookies: <b>${data.secureCookies?'enabled (HTTPS)':'disabled (HTTP)'}</b></span>
+        <span>Admin data: <b>${esc(data.persistence||'')}</b></span>
+        <span>Super Admin account: <b>${data.superAdminExists?'exists':'not bootstrapped'}</b></span>
+        <span>Region verification trust: <b>${data.trustRegion?'enabled':'disabled'}</b></span>
+      </div></div>`;
+    icons();
+    $('setForm').onsubmit=async e=>{
+      e.preventDefault();
+      const {status,data:d2}=await api('/api/admin/settings',{method:'PUT',body:{brand:$('setBrand').value,announcement:$('setAnn').value}});
+      const ok=$('setOk'),er=$('setErr'); ok.classList.remove('show');er.classList.remove('show');
+      if(status===200){ok.textContent='Settings saved.';ok.classList.add('show')}else{er.textContent=d2.message||'Could not save settings.';er.classList.add('show')}
+    };
+  }catch(e){ if($('main'))$('main').innerHTML=pageTitle('Settings','')+`<div class="empty">Could not load settings.</div>`; }
+}
+
+/* ---------------- boot ---------------- */
+async function loadMe(afterLogin){
+  try{
+    const res=await fetch('/api/admin/me',{credentials:'same-origin'});
+    let data={}; try{data=await res.json()}catch(e){}
+    if(res.status!==200||!data.authenticated){ showLogin(afterLogin?'Signed in, but the session could not be verified. Please try again.':''); return; }
+    me=data; csrf=data.csrfToken||csrfFromCookie();
+    if(me.admin.mustChangePassword){ showChange(true); return; }
+    showDashboard('overview');
+  }catch(e){ showLogin('Could not reach the server. Please try again.'); }
+}
+loadMe(false);
 </script>
+</body>
+</html>

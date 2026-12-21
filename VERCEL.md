@@ -54,8 +54,8 @@ Then in Vercel:
 5. Expand **Environment Variables** and add (Production):
    - `BRAND` = `MossTalk`
    - `SECURE` = `yes`
-   - `ADMIN_PASSWORD` = a strong private password (only needed if you want `/admin`)
-   - `TOTP_SECRET` = your Base32 authenticator secret (only needed if you want `/admin`)
+   - `ADMIN_BOOTSTRAP_USERNAME` = username for the initial Super Admin (created once, only if none exists)
+   - `ADMIN_BOOTSTRAP_PASSWORD` = a strong temporary password for that Super Admin (hashed with Argon2id; must be changed on first login)
    - Do **not** set `PORT` (Vercel provides it) and leave `TRUST_REGION=no`.
 6. Click **Deploy** and wait 1–2 minutes.
 7. Open the generated `*.vercel.app` URL.
@@ -74,7 +74,7 @@ Then in Vercel:
 - **Blank page:** Output Directory is probably not `public`, or `vercel.json` was not committed. Fix the setting/file and redeploy (Deployments → ⋯ → Redeploy, untick "Use existing Build Cache").
 - **Stuck on "Finding a stranger…":** a second real person is required; also try two fresh incognito profiles at the same time (cross-instance limitation).
 - **Disconnect after about 5 minutes:** expected on the 300-second function limit; the client reconnects, otherwise press **New chat**.
-- **`/admin` returns 403:** both `ADMIN_PASSWORD` and `TOTP_SECRET` must be set, environment changes need a redeploy, and the dashboard asks for both on every visit.
+- **Cannot sign in to `/admin`:** set `ADMIN_BOOTSTRAP_USERNAME`/`ADMIN_BOOTSTRAP_PASSWORD` before the first deploy (used only to create the initial Super Admin), redeploy after env changes, and check for account lockout after 5 failed attempts (15 minutes). Admin accounts/sessions are in-memory on Vercel — changing a password lasts until the instance recycles; use persistent storage for production.
 - **Old code still live:** push a new commit, or use Redeploy without build cache.
 
 - **`ENOENT: no such file or directory, open 'migration.sql'` on every request:** the deployed `server.js` is the old pre-Vercel version (or an old deployment is still serving). The old code unconditionally read `migration.sql` with a working-directory-relative path at startup; inside a Vercel function (`/var/task`) that file/cwd does not exist, so the process died before answering anything. Fix: deploy the current ZIP — `server.js` now skips SQLite on Vercel, resolves `migration.sql`/`public` via `__dirname`, and falls back to in-memory reports instead of crashing. Verify on GitHub that `server.js` contains `memDB`, and redeploy without build cache.
