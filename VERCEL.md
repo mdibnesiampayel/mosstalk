@@ -54,8 +54,8 @@ Then in Vercel:
 5. Expand **Environment Variables** and add (Production):
    - `BRAND` = `MossTalk`
    - `SECURE` = `yes`
-   - `ADMIN_BOOTSTRAP_USERNAME` = username for the initial Super Admin (created once, only if none exists)
-   - `ADMIN_BOOTSTRAP_PASSWORD` = a strong temporary password for that Super Admin (hashed with Argon2id; must be changed on first login)
+   - `ADMIN_BOOTSTRAP_USERNAME` = username for the initial Super Admin (created once, only if none exists; default: `superadmin`)
+   - `ADMIN_BOOTSTRAP_PASSWORD` = a temporary password for that Super Admin, set privately here and never committed to GitHub (hashed with Argon2id; must be changed on first login). If you use the simple default `superadmin`, sign in and change it immediately after deploying
    - Do **not** set `PORT` (Vercel provides it) and leave `TRUST_REGION=no`.
 6. Click **Deploy** and wait 1–2 minutes.
 7. Open the generated `*.vercel.app` URL.
